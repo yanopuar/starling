@@ -14,6 +14,7 @@
 //! the same hosts have to be left alone on both sides. This module adds what is the launcher's
 //! own — the setting in `settings.json`, kept in memory so a request doesn't read the file — and
 //! hands the address to the parts that build their agents.
+use super::trf;
 #[cfg(not(target_os = "android"))]
 use crate::ha_launcher::backend::Settings;
 use std::sync::Mutex;
@@ -57,9 +58,10 @@ pub fn refuse(spec: &str) -> Option<String> {
     if horizon_port_pack::net::parse(spec).is_none()
         || horizon_port_pack::net::host_of(spec).is_none_or(str::is_empty)
     {
-        return Some(format!(
-            "{} isn't a proxy address. Write it as http://host:port or socks5://host:port.",
-            horizon_port_pack::net::redacted(spec)
+        return Some(trf(
+            "starling.launcher.settings.proxy.not_an_address",
+            "%s isn't a proxy address. Write it as http://host:port or socks5://host:port.",
+            &[&horizon_port_pack::net::redacted(spec)],
         ));
     }
     None

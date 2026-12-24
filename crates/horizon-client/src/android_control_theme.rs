@@ -13,7 +13,7 @@
 //! `id`. Clicks run the same layout with [`Ui::dry`] and read [`Ui::hit`]: one
 //! function draws and hit-tests, so they never disagree.
 use crate::hud::{HudAtlas, HudBatch, Rect};
-use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _};
+use ab_glyph::{Font as _, FontRef, FontVec, PxScale, ScaleFont as _};
 use std::{cell::RefCell, collections::HashMap, path::Path};
 
 /// A Horizon-only preference from `horizon.txt` beside `options.txt`
@@ -138,6 +138,9 @@ pub enum Icon {
 
 struct Fonts {
     faces: [FontRef<'static>; 4],
+    /// The system font Geist's missing glyphs fall back to, shared with
+    /// `ui_theme` (CJK in the touch hub/editor).
+    fallback: Option<&'static FontVec>,
 }
 impl Fonts {
     fn load() -> Self {
@@ -149,6 +152,7 @@ impl Fonts {
                 f(horizon_theme::fonts::GEIST_SEMIBOLD),
                 f(horizon_theme::fonts::GEIST_MONO),
             ],
+            fallback: crate::ui_theme::system_fallback(),
         }
     }
     fn face(&self, f: Face) -> &FontRef<'static> {
@@ -160,10 +164,38 @@ impl Fonts {
         let upem = font.units_per_em().unwrap_or(1000.0);
         PxScale::from(px * font.height_unscaled() / upem)
     }
+    /// The fallback's scale for an em size in pixels, as [`Fonts::scale`].
+    fn fallback_scale(&self, px: f32) -> Option<PxScale> {
+        let font = self.fallback?;
+        let upem = font.units_per_em().unwrap_or(1000.0);
+        Some(PxScale::from(px * font.height_unscaled() / upem))
+    }
+    /// The fallback's glyph for a character Geist lacks, if it has one.
+    fn fallback_glyph(&self, face: Face, ch: char) -> Option<ab_glyph::GlyphId> {
+        if self.face(face).glyph_id(ch).0 != 0 {
+            return None;
+        }
+        let id = self.fallback?.glyph_id(ch);
+        (id.0 != 0).then_some(id)
+    }
+    /// The advance of one character in pixels: Geist's, or the fallback's
+    /// for a character Geist lacks.
+    fn advance(&self, face: Face, px: f32, ch: char) -> f32 {
+        if let Some(id) = self.fallback_glyph(face, ch)
+            && let (Some(font), Some(scale)) = (self.fallback, self.fallback_scale(px))
+        {
+            return font.as_scaled(scale).h_advance(id);
+        }
+        let font = self.face(face);
+        font.as_scaled(self.scale(face, px))
+            .h_advance(font.glyph_id(ch))
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Glyph(Face, u16, u16),
+    /// A glyph of the system fallback font, by its own id.
+    Fallback(u16, u16),
     /// A quarter disc (`0`) or a quarter ring of `(radius_px, thickness_px)`.
     Corner(u16, u16),
     /// A supersampled vector icon at this pixel size.
@@ -624,6 +656,46 @@ impl Cache {
         }
         made
     }
+    /// A fallback-font glyph, rasterized as [`Cache::glyph`] rasterizes Geist's.
+    fn glyph_fallback(&mut self, atlas: &HudAtlas, id: ab_glyph::GlyphId, px: f32) -> Cached {
+        let size = (px * 4.0).round() as u16;
+        let key = Key::Fallback(id.0, size);
+        if let Some(c) = self.entries.get(&key) {
+            return *c;
+        }
+        let made = match self.fonts.fallback.and_then(|font| {
+            let scale = self.fonts.fallback_scale(f32::from(size) / 4.0)?;
+            font.outline_glyph(id.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0)))
+        }) {
+            Some(outline) => {
+                let b = outline.px_bounds();
+                let (w, h) = (b.width() as u32, b.height() as u32);
+                let mut alpha = vec![0.0; (w * h) as usize];
+                outline.draw(|x, y, c| {
+                    if x < w && y < h {
+                        alpha[(y * w + x) as usize] = c;
+                    }
+                });
+                for a in &mut alpha {
+                    *a = a.powf(0.85);
+                }
+                Cached {
+                    rect: self.upload(atlas, w, h, &alpha),
+                    left: b.min.x,
+                    top: b.min.y,
+                }
+            }
+            None => Cached {
+                rect: None,
+                left: 0.0,
+                top: 0.0,
+            },
+        };
+        if made.rect.is_some() || made.left == 0.0 {
+            self.entries.insert(key, made);
+        }
+        made
+    }
     fn corner(&mut self, atlas: &HudAtlas, r: u16, thickness: u16) -> Option<Rect> {
         // Cap rasterized corner resolution to 56px so large circles (e.g. joysticks)
         // never overflow the 1024x512 UI text atlas shelf.
@@ -845,18 +917,26 @@ impl<'a> Ui<'a> {
             let mut prev = None;
             for ch in text.chars() {
                 let id = font.glyph_id(ch);
-                if let Some(p) = prev {
+                if let Some(p) = prev
+                    && id.0 != 0
+                {
                     total += scaled.kern(p, id);
                 }
-                total += scaled.h_advance(id);
-                prev = Some(id);
+                total += cache.fonts.advance(face, px, ch);
+                prev = (id.0 != 0).then_some(id);
             }
             if total <= max_px {
                 return text.to_owned();
             }
             crate::android_control_text::fit(text, max_px, |previous, ch| {
                 let id = font.glyph_id(ch);
-                previous.map_or(0.0, |p| scaled.kern(font.glyph_id(p), id)) + scaled.h_advance(id)
+                let kern = match previous {
+                    Some(p) if id.0 != 0 && font.glyph_id(p).0 != 0 => {
+                        scaled.kern(font.glyph_id(p), id)
+                    }
+                    _ => 0.0,
+                };
+                kern + cache.fonts.advance(face, px, ch)
             })
         })
     }
@@ -1345,11 +1425,13 @@ impl<'a> Ui<'a> {
             let mut prev = None;
             for ch in text.chars() {
                 let id = font.glyph_id(ch);
-                if let Some(p) = prev {
+                if let Some(p) = prev
+                    && id.0 != 0
+                {
                     w += scaled.kern(p, id);
                 }
-                w += scaled.h_advance(id);
-                prev = Some(id);
+                w += c.fonts.advance(face, px, ch);
+                prev = (id.0 != 0).then_some(id);
             }
             w / self.density
         })
@@ -1388,6 +1470,19 @@ impl<'a> Ui<'a> {
             let mut pen = x0;
             let mut prev = None;
             for ch in text.chars() {
+                // A character Geist lacks (CJK) is the system fallback's
+                // glyph, on Geist's baseline at the same em size.
+                if let Some(fid) = c.fonts.fallback_glyph(face, ch) {
+                    if real && !ch.is_whitespace() {
+                        let g = c.glyph_fallback(atlas, fid, px);
+                        if let Some(rect) = g.rect {
+                            quads.push(((pen + g.left).round(), baseline + g.top, rect));
+                        }
+                    }
+                    pen += c.fonts.advance(face, px, ch);
+                    prev = None;
+                    continue;
+                }
                 let (id, advance, kern) = {
                     let font = c.fonts.face(face);
                     let id = font.glyph_id(ch);

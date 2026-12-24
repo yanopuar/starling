@@ -2308,9 +2308,9 @@ impl<'a> Plan<'a> {
     }
     /// One NBT table: `states` lists, `cached_shapes` arrays and `blocks`
     /// compounds, wherever they are.
-    fn nbt(&self, tag: &mut Tag) {
+    fn nbt(&self, tag: &mut Tag) -> Result<()> {
         let Tag::Compound(c) = tag else {
-            return;
+            return Ok(());
         };
         for (key, value) in c.iter_mut() {
             match (key.to_string_lossy().as_str(), value) {
@@ -2365,10 +2365,32 @@ impl<'a> Plan<'a> {
                         map.insert(b.decl.id.as_str().into(), v);
                     }
                 }
-                (_, inner @ Tag::Compound(_)) => self.nbt(inner),
+                // A per-state list that is not the base registry's length
+                // cannot be fanned out: leaving it short built a root whose
+                // tables disagreed with its registry, which only surfaced at
+                // load as "table registry size mismatch". Fail the build,
+                // naming the lengths, as the JSON tables do.
+                ("states", Tag::List(list)) if !self.blocks.is_empty() => {
+                    return Err(format!(
+                        "{} states in an NBT table, not the {} of facts.json",
+                        list.len(),
+                        self.states
+                    )
+                    .into());
+                }
+                ("cached_shapes", Tag::IntArray(a)) if !self.blocks.is_empty() => {
+                    return Err(format!(
+                        "{} cached shapes in an NBT table, not the {} of facts.json",
+                        a.len(),
+                        self.states
+                    )
+                    .into());
+                }
+                (_, inner @ Tag::Compound(_)) => self.nbt(inner)?,
                 _ => {}
             }
         }
+        Ok(())
     }
 }
 
@@ -3060,7 +3082,8 @@ fn tables(base: &Path, plan: &Plan, overlay: &Overlay<'_>, jobs: &[(&str, u64)])
         } else {
             let (mut named, _) = nbt::read_named(&fs::read(&path)?, Limits::tables())
                 .map_err(|e| format!("{name}: {e}"))?;
-            plan.nbt(&mut named.tag);
+            plan.nbt(&mut named.tag)
+                .map_err(|e| format!("{name}: {e}"))?;
             if name == "cached-collision.nbt" || name == "worldgen/blocks/cached-collision.nbt" {
                 plan.declared_shapes(&mut named.tag, true)?;
             } else if name == "occlusion.nbt" {
@@ -3411,7 +3434,7 @@ fn stamp(
         ))
     };
     let mut parts = vec![
-        "horizon mod content 7".to_owned(),
+        "horizon mod content 8".to_owned(),
         serde_json::to_string(inventory)?,
     ];
     parts.push(meta(&std::env::current_exe()?)?);

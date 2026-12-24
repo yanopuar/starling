@@ -1,4 +1,5 @@
 //! Whole-frame resolution, independent of the world's graphics settings.
+use super::tr;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -68,15 +69,23 @@ impl RenderScale {
         Self(percent.clamp(25, 200))
     }
 
-    pub fn parse(text: &str) -> Result<Self, &'static str> {
+    pub fn parse(text: &str) -> Result<Self, String> {
         let percent = text
             .trim()
             .trim_end_matches('%')
             .trim()
             .parse::<u32>()
-            .map_err(|_| "Enter a whole percentage from 25 to 200")?;
+            .map_err(|_| {
+                tr(
+                    "starling.launcher.settings.display.enter_whole_percentage",
+                    "Enter a whole percentage from 25 to 200",
+                )
+            })?;
         if !(25..=200).contains(&percent) {
-            return Err("Enter a percentage from 25 to 200");
+            return Err(tr(
+                "starling.launcher.settings.display.enter_percentage",
+                "Enter a percentage from 25 to 200",
+            ));
         }
         Ok(Self(percent))
     }
@@ -175,12 +184,13 @@ pub enum Aspect {
     Square,
 }
 impl Aspect {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Native => "Native",
-            Self::Wide => "16:9",
-            Self::Classic => "4:3",
-            Self::Square => "1:1",
+            Self::Native => tr("starling.launcher.settings.display.aspect_native", "Native"),
+            // Aspect ratios read the same in every language.
+            Self::Wide => "16:9".to_owned(),
+            Self::Classic => "4:3".to_owned(),
+            Self::Square => "1:1".to_owned(),
         }
     }
     pub fn ratio(self) -> [u32; 2] {

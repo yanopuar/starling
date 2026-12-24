@@ -1,7 +1,7 @@
 //! The steps on a work folder, as the command line and the launcher run
 //! them. Each one reads what the earlier steps wrote and says what it did
 //! through `log`, one line at a time.
-use crate::{carry, datapacks, fetch, import, inventory, modrinth, oracle, report};
+use crate::{carry, datapacks, fetch, import, inventory, jar, modrinth, oracle, report};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -110,7 +110,21 @@ pub fn carry(
     only: &[String],
     log: Log,
 ) -> Result<usize, String> {
-    let records: Vec<inventory::Record> = read_json(&work.join("inventory.json"))?;
+    let mut records: Vec<inventory::Record> = read_json(&work.join("inventory.json"))?;
+    // The inventory may predate the fetch: a jar that has since landed in
+    // `<work>/jars/` is read now, or every record looks jar-less and the
+    // carry silently does nothing (the direct `carry` command's old fate;
+    // `port` re-runs the inventory after fetching, so it never saw this).
+    for r in &mut records {
+        if r.jar.is_none() || r.info.is_none() {
+            let file = r.path.rsplit('/').next().unwrap_or(&r.path);
+            let candidate = work.join("jars").join(file);
+            if candidate.is_file() {
+                r.info = jar::read(&candidate).ok();
+                r.jar = Some(candidate);
+            }
+        }
+    }
     let facts_path = work.join("oracle/facts.json");
     let facts = if facts_path.exists() {
         let mut f = oracle::Facts::read(&facts_path)?;
@@ -183,16 +197,25 @@ pub fn carry(
         loaded: &loaded,
         mods: &in_pack,
     };
+    for key in only {
+        if !records.iter().any(|r| &r.key == key) {
+            log(format!("{key}: not in the inventory"));
+        }
+    }
     let mut done = 0;
+    let mut jarless = 0;
     for r in &records {
         let chosen = chosen(r);
         let (Some(jar), Some(info)) = (&r.jar, &r.info) else {
-            if chosen && !only.is_empty() {
-                log(format!(
-                    "{}: no jar (put it in {}/jars/)",
-                    r.key,
-                    work.display()
-                ));
+            if chosen {
+                jarless += 1;
+                if !only.is_empty() {
+                    log(format!(
+                        "{}: no jar (put it in {}/jars/)",
+                        r.key,
+                        work.display()
+                    ));
+                }
             }
             continue;
         };
@@ -239,6 +262,12 @@ pub fn carry(
             }
             Err(e) => log(format!("{}: {e}", r.key)),
         }
+    }
+    if jarless > 0 && only.is_empty() {
+        log(format!(
+            "{jarless} content mods have no jar in {}/jars/: fetch first, or name them to carry what you have",
+            work.display()
+        ));
     }
     log(format!(
         "{done} mods carried over into {}",
@@ -390,6 +419,60 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("without the game's tables")),
             "{logged:?}"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The inventory was written before the fetch, so its records carry no
+    /// jar: the carry finds the fetched jar in `jars/` itself instead of
+    /// carrying nothing.
+    #[test]
+    fn carry_reads_jars_fetched_after_the_inventory() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("port-pack-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let work = root.join("work");
+        fs::create_dir_all(work.join("jars")).unwrap();
+        fs::write(
+            work.join("inventory.json"),
+            r#"[{"key":"ruby","name":"Ruby","version":"1","path":"mods/ruby.jar",
+                 "class":"content","tier":"data","confidence":"jar","source":"file",
+                 "license":"MIT","client":"required","server":"required",
+                 "depends":[],"layer":0}]"#,
+        )
+        .unwrap();
+        let jar = work.join("jars/ruby.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
+        for (name, body) in [
+            (
+                "META-INF/mods.toml",
+                "modLoader=\"javafml\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"ruby\"\nversion=\"1\"\ndisplayName=\"Ruby\"\n",
+            ),
+            (
+                "assets/ruby/blockstates/ruby_block.json",
+                "{\"variants\":{\"\":{\"model\":\"ruby:block/ruby_block\"}}}",
+            ),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let logged = std::cell::RefCell::new(Vec::new());
+        let log = |line: String| logged.borrow_mut().push(line);
+        assert_eq!(
+            carry(&work, None, &[], &log),
+            Ok(1),
+            "{:?}",
+            logged.borrow()
+        );
+        assert!(work.join("mods/ruby/carry/horizon-mod.toml").is_file());
+        // A named mod the inventory does not hold is said, not skipped.
+        assert_eq!(carry(&work, None, &["absent".to_owned()], &log), Ok(0));
+        assert!(
+            logged.borrow().iter().any(|l| l.contains("absent: not in")),
+            "{:?}",
+            logged.borrow()
         );
         fs::remove_dir_all(&root).unwrap();
     }

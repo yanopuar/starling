@@ -1,4 +1,5 @@
 //! Explicit classic shader downloads; native .hshader files keep the registry path.
+use super::tr;
 use crate::ha_launcher::browser::{self, Kind, Project, Source, SourceId, Version, installed};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -42,24 +43,48 @@ pub fn install(
         || project.source != SourceId::Modrinth
         || source.id() != project.source
     {
-        return Err("Expected a Modrinth shader pack".into());
+        return Err(tr(
+            "starling.launcher.shaders.install.expected_modrinth_pack",
+            "Expected a Modrinth shader pack",
+        ));
     }
     let versions = source.versions(project)?;
-    let v = version(&versions).ok_or("No downloadable shader ZIP is available")?;
+    let v = version(&versions).ok_or_else(|| {
+        tr(
+            "starling.launcher.shaders.install.no_downloadable_zip",
+            "No downloadable shader ZIP is available",
+        )
+    })?;
     if !v.required.is_empty() {
-        return Err(
-            "This shader requires additional projects which Horizon cannot install automatically"
-                .into(),
-        );
+        return Err(tr(
+            "starling.launcher.shaders.install.requires_additional_projects",
+            "This shader requires additional projects which Horizon cannot install automatically",
+        ));
     }
-    let file = v.file().ok_or("Shader file is missing")?;
+    let file = v.file().ok_or_else(|| {
+        tr(
+            "starling.launcher.shaders.install.file_missing",
+            "Shader file is missing",
+        )
+    })?;
     if file.size > crate::ha_launcher::client::content_files::MAX_INPUT {
-        return Err("Shader ZIP exceeds 256 MiB".into());
+        return Err(tr(
+            "starling.launcher.shaders.install.zip_exceeds_256mib",
+            "Shader ZIP exceeds 256 MiB",
+        ));
     }
-    let name = browser::safe_name(&file.name).ok_or("Unsafe shader file name")?;
+    let name = browser::safe_name(&file.name).ok_or_else(|| {
+        tr(
+            "starling.launcher.shaders.install.unsafe_file_name",
+            "Unsafe shader file name",
+        )
+    })?;
     let folder = home.join("shaderpacks");
     if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err("Shader folder cannot be a symbolic link".into());
+        return Err(tr(
+            "starling.launcher.shaders.install.folder_symlink",
+            "Shader folder cannot be a symbolic link",
+        ));
     }
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let relative = format!("shaderpacks/{name}");
@@ -70,12 +95,18 @@ pub fn install(
     let replacing = target.exists();
     if let Ok(meta) = fs::symlink_metadata(&target) {
         if !meta.is_file() || meta.file_type().is_symlink() {
-            return Err("Cannot replace a folder or symbolic link".into());
+            return Err(tr(
+                "starling.launcher.shaders.install.cannot_replace_folder_or_link",
+                "Cannot replace a folder or symbolic link",
+            ));
         }
         if !list.entries.iter().any(|e| ours(e) && e.file == relative)
             || list.entries.iter().any(|e| !ours(e) && e.file == relative)
         {
-            return Err("This shader file already exists. Remove it in Installed or rename it in Files first".into());
+            return Err(tr(
+                "starling.launcher.shaders.install.file_already_exists",
+                "This shader file already exists. Remove it in Installed or rename it in Files first",
+            ));
         }
     }
     let stamp = std::time::SystemTime::now()
@@ -95,9 +126,17 @@ pub fn install(
         )
         .map_err(|e| e.to_string())?;
         if native {
-            return Err("This ZIP is a native Horizon shader pack. Use Import file to install it as .hshader".into());
+            return Err(tr(
+                "starling.launcher.shaders.install.native_zip_use_import",
+                "This ZIP is a native Horizon shader pack. Use Import file to install it as .hshader",
+            ));
         }
-        let (algo, hash) = file.checksum().ok_or("The source supplies no checksum")?;
+        let (algo, hash) = file.checksum().ok_or_else(|| {
+            tr(
+                "starling.launcher.shaders.install.source_no_checksum",
+                "The source supplies no checksum",
+            )
+        })?;
         if replacing {
             fs::rename(&path, &target).map_err(|e| e.to_string())?;
         } else {

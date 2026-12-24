@@ -13,6 +13,42 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
+/// Visible text through the game's language table (`starling.launcher.*` keys): the translation,
+/// or `fallback` (the English the key holds) where a language has none.
+fn tr(key: &str, fallback: &str) -> String {
+    crate::lang::get_or(key, fallback)
+}
+
+/// [`tr`] with `%s` arguments in order: a whole sentence in the table, never half-sentences
+/// joined around a value. The fallback reads the same `%s` places.
+fn trf(key: &str, fallback: &str, args: &[&dyn std::fmt::Display]) -> String {
+    if crate::lang::has(key) {
+        return crate::lang::tr(key, args);
+    }
+    let mut out = String::with_capacity(fallback.len());
+    let mut rest = fallback;
+    let mut next = 0;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 1..];
+        if let Some(tail) = tail.strip_prefix('%') {
+            out.push('%');
+            rest = tail;
+        } else if let Some(tail) = tail.strip_prefix('s') {
+            if let Some(arg) = args.get(next) {
+                out.push_str(&arg.to_string());
+            }
+            next += 1;
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetDialogState {
     pub is_copy: bool,
@@ -964,24 +1000,38 @@ impl TouchUi {
                 } else {
                     56.
                 };
-            button(b, a, "Keys", right - 56., 3., 56.);
+            button(
+                b,
+                a,
+                &tr("starling.launcher.controls.utility.keys", "Keys"),
+                right - 56.,
+                3.,
+                56.,
+            );
         }
         if menu && !self.goy_mode && self.virtual_mouse_available {
             button(
                 b,
                 a,
-                if self.virtual_mouse {
-                    "Mouse*"
+                &(if self.virtual_mouse {
+                    tr("starling.launcher.controls.utility.mouse_active", "Mouse*")
                 } else {
-                    "Mouse"
-                },
+                    tr("starling.launcher.controls.utility.mouse", "Mouse")
+                }),
                 b.width - 112.,
                 3.,
                 56.,
             );
         }
         if menu && !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
-            button(b, a, "Back", b.width - 53.0, 3.0, 50.0);
+            button(
+                b,
+                a,
+                &tr("starling.launcher.controls.utility.back", "Back"),
+                b.width - 53.0,
+                3.0,
+                50.0,
+            );
             if self.virtual_mouse {
                 let [lmb, rmb] = mouse_button_rects(b.width, b.height);
                 button(b, a, "LMB", lmb.0[0], lmb.0[1], lmb.0[2]);
@@ -1005,8 +1055,16 @@ impl TouchUi {
             ("...", 39.0, 33.0),
             ("F3", 75.0, 33.0),
             ("F5", 111.0, 33.0),
-            ("Chat", 147.0, 33.0),
-            ("Keys", 183.0, 39.0),
+            (
+                &tr("starling.launcher.controls.utility.chat", "Chat"),
+                147.0,
+                33.0,
+            ),
+            (
+                &tr("starling.launcher.controls.utility.keys", "Keys"),
+                183.0,
+                39.0,
+            ),
         ] {
             button(
                 b,
@@ -1024,16 +1082,30 @@ impl TouchUi {
         button(
             b,
             a,
-            if self.f3_latched { "F3 ON" } else { "HoldF3" },
+            &(if self.f3_latched {
+                tr("starling.launcher.controls.utility.f3_on", "F3 ON")
+            } else {
+                tr("starling.launcher.controls.utility.hold_f3", "HoldF3")
+            }),
             3.0,
             195.0 + self.utility_offset_y,
             48.0,
         );
         for (i, (label, _)) in KEYS.iter().enumerate() {
+            // Display only: the key cap's word, never the binding itself.
+            let shown = match *label {
+                "Swap" => tr("starling.launcher.controls.utility.swap", "Swap"),
+                "Drop" => tr("starling.launcher.controls.utility.drop", "Drop"),
+                "Adv" => tr("starling.launcher.controls.utility.advancements", "Adv"),
+                "Chat" => tr("starling.launcher.controls.utility.chat", "Chat"),
+                "Inv" => tr("starling.launcher.controls.utility.inventory", "Inv"),
+                "Pick" => tr("starling.launcher.controls.utility.pick", "Pick"),
+                other => other.to_owned(),
+            };
             button(
                 b,
                 a,
-                label,
+                &shown,
                 3.0 + (i % 4) as f32 * 50.0,
                 27.0 + self.utility_offset_y + (i / 4) as f32 * 24.0,
                 48.0,
@@ -1263,33 +1335,138 @@ const KB_ROWS: &[&[(&str, &str, f32)]] = &[
     ],
 ];
 
-const MOUSE_AND_ACTION_ITEMS: &[(&str, &str)] = &[
-    ("Left Click (LMB)", "key.mouse.left"),
-    ("Right Click (RMB)", "key.mouse.right"),
-    ("Middle Click (MMB)", "key.mouse.middle"),
-    ("Mouse 4 (Back)", "key.mouse.4"),
-    ("Mouse 5 (Forward)", "key.mouse.5"),
-    ("Scroll Wheel Up", "mouse.scroll.up"),
-    ("Scroll Wheel Down", "mouse.scroll.down"),
-    ("Toggle Virtual Mouse", "mouse.virtual.toggle"),
-    ("Mouse Look Area", "mouse.look"),
-    ("Action: Attack / Mine", "action:key.attack"),
-    ("Action: Use / Place", "action:key.use"),
-    ("Action: Jump", "action:key.jump"),
-    ("Action: Sneak", "action:key.sneak"),
-    ("Action: Sprint", "action:key.sprint"),
-    ("Action: Swap Hands (F)", "action:key.swapOffhand"),
-    ("Action: Drop Item (Q)", "action:key.drop"),
-    ("Action: Inventory (E)", "action:key.inventory"),
-    ("Action: Pick Block", "action:key.pickItem"),
-    ("Action: Open Chat (T)", "action:key.chat"),
-    ("Action: Command (/)", "action:key.command"),
-    ("Action: Player List", "action:key.playerlist"),
-    ("Action: Hide HUD (F1)", "action:key.toggleGui"),
-    ("Action: Screenshot (F2)", "action:key.screenshot"),
-    ("Action: Debug Info (F3)", "action:key.debug.overlay"),
-    ("Action: Perspective (F5)", "action:key.togglePerspective"),
-    ("Action: Advancements (L)", "action:key.advancements"),
+/// Binding choices: translation key, the English it holds, and the token a button stores.
+const MOUSE_AND_ACTION_ITEMS: &[(&str, &str, &str)] = &[
+    (
+        "starling.launcher.controls.binding.left_click",
+        "Left Click (LMB)",
+        "key.mouse.left",
+    ),
+    (
+        "starling.launcher.controls.binding.right_click",
+        "Right Click (RMB)",
+        "key.mouse.right",
+    ),
+    (
+        "starling.launcher.controls.binding.middle_click",
+        "Middle Click (MMB)",
+        "key.mouse.middle",
+    ),
+    (
+        "starling.launcher.controls.binding.mouse4",
+        "Mouse 4 (Back)",
+        "key.mouse.4",
+    ),
+    (
+        "starling.launcher.controls.binding.mouse5",
+        "Mouse 5 (Forward)",
+        "key.mouse.5",
+    ),
+    (
+        "starling.launcher.controls.binding.scroll_up",
+        "Scroll Wheel Up",
+        "mouse.scroll.up",
+    ),
+    (
+        "starling.launcher.controls.binding.scroll_down",
+        "Scroll Wheel Down",
+        "mouse.scroll.down",
+    ),
+    (
+        "starling.launcher.controls.binding.virtual_mouse",
+        "Toggle Virtual Mouse",
+        "mouse.virtual.toggle",
+    ),
+    (
+        "starling.launcher.controls.binding.mouse_look",
+        "Mouse Look Area",
+        "mouse.look",
+    ),
+    (
+        "starling.launcher.controls.binding.action_attack",
+        "Action: Attack / Mine",
+        "action:key.attack",
+    ),
+    (
+        "starling.launcher.controls.binding.action_use",
+        "Action: Use / Place",
+        "action:key.use",
+    ),
+    (
+        "starling.launcher.controls.binding.action_jump",
+        "Action: Jump",
+        "action:key.jump",
+    ),
+    (
+        "starling.launcher.controls.binding.action_sneak",
+        "Action: Sneak",
+        "action:key.sneak",
+    ),
+    (
+        "starling.launcher.controls.binding.action_sprint",
+        "Action: Sprint",
+        "action:key.sprint",
+    ),
+    (
+        "starling.launcher.controls.binding.action_swap",
+        "Action: Swap Hands (F)",
+        "action:key.swapOffhand",
+    ),
+    (
+        "starling.launcher.controls.binding.action_drop",
+        "Action: Drop Item (Q)",
+        "action:key.drop",
+    ),
+    (
+        "starling.launcher.controls.binding.action_inventory",
+        "Action: Inventory (E)",
+        "action:key.inventory",
+    ),
+    (
+        "starling.launcher.controls.binding.action_pick",
+        "Action: Pick Block",
+        "action:key.pickItem",
+    ),
+    (
+        "starling.launcher.controls.binding.action_chat",
+        "Action: Open Chat (T)",
+        "action:key.chat",
+    ),
+    (
+        "starling.launcher.controls.binding.action_command",
+        "Action: Command (/)",
+        "action:key.command",
+    ),
+    (
+        "starling.launcher.controls.binding.action_player_list",
+        "Action: Player List",
+        "action:key.playerlist",
+    ),
+    (
+        "starling.launcher.controls.binding.action_hide_hud",
+        "Action: Hide HUD (F1)",
+        "action:key.toggleGui",
+    ),
+    (
+        "starling.launcher.controls.binding.action_screenshot",
+        "Action: Screenshot (F2)",
+        "action:key.screenshot",
+    ),
+    (
+        "starling.launcher.controls.binding.action_debug",
+        "Action: Debug Info (F3)",
+        "action:key.debug.overlay",
+    ),
+    (
+        "starling.launcher.controls.binding.action_perspective",
+        "Action: Perspective (F5)",
+        "action:key.togglePerspective",
+    ),
+    (
+        "starling.launcher.controls.binding.action_advancements",
+        "Action: Advancements (L)",
+        "action:key.advancements",
+    ),
 ];
 
 fn draw_input_picker_modal(
@@ -1324,18 +1501,37 @@ fn draw_input_picker_modal(
             ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
             ui.border(dx, dy, dw, dh, 18.0, accent);
             let title_str = if for_custom_send {
-                "Send Custom Input — Choose Input Type".to_owned()
+                tr(
+                    "starling.launcher.controls.picker.send_title",
+                    "Send Custom Input — Choose Input Type",
+                )
             } else if mcpe_exclusive {
-                "MCPE Custom Button — Choose Exclusive Binding".to_owned()
+                tr(
+                    "starling.launcher.controls.picker.mcpe_title",
+                    "MCPE Custom Button — Choose Exclusive Binding",
+                )
             } else {
-                format!("Assign Event Slot #{} — Choose Input Type", event_slot + 1)
+                trf(
+                    "starling.launcher.controls.picker.assign_title",
+                    "Assign Event Slot #%s — Choose Input Type",
+                    &[&(event_slot + 1)],
+                )
             };
             let sub_str = if for_custom_send {
-                "Tap any physical key, use System Keyboard, or pick from the PC layout below."
+                tr(
+                    "starling.launcher.controls.picker.send_hint",
+                    "Tap any physical key, use System Keyboard, or pick from the PC layout below.",
+                )
             } else if mcpe_exclusive {
-                "Exclusive binding: Keyboard OR Mouse (selecting one clears the other)."
+                tr(
+                    "starling.launcher.controls.picker.exclusive_hint",
+                    "Exclusive binding: Keyboard OR Mouse (selecting one clears the other).",
+                )
             } else {
-                "Each GoyControl button can trigger up to 3 Keyboard or Mouse events simultaneously."
+                tr(
+                    "starling.launcher.controls.picker.events_hint",
+                    "Each GoyControl button can trigger up to 3 Keyboard or Mouse events simultaneously.",
+                )
             };
             ui.text(
                 Face::SemiBold,
@@ -1345,27 +1541,45 @@ fn draw_input_picker_modal(
                 text_c,
                 &title_str,
             );
-            ui.text(Face::Regular, 10.0, dx + 16.0, dy + 31.0, muted_c, sub_str);
+            ui.text(Face::Regular, 10.0, dx + 16.0, dy + 31.0, muted_c, &sub_str);
             let cw = (dw - 40.0) * 0.5;
             let r_kb = [dx + 16.0, dy + 54.0, cw, 76.0];
             let r_ms = [dx + 24.0 + cw, dy + 54.0, cw, 76.0];
             for (r, title, sub) in [
                 (
                     r_kb,
-                    "Keyboard Key",
+                    tr(
+                        "starling.launcher.controls.picker.keyboard_key",
+                        "Keyboard Key",
+                    ),
                     if mcpe_exclusive {
-                        "Bind 1 key (clears mouse binding)"
+                        tr(
+                            "starling.launcher.controls.picker.bind_key",
+                            "Bind 1 key (clears mouse binding)",
+                        )
                     } else {
-                        "Full 104-Key horizontal PC keyboard"
+                        tr(
+                            "starling.launcher.controls.picker.full_keyboard",
+                            "Full 104-Key horizontal PC keyboard",
+                        )
                     },
                 ),
                 (
                     r_ms,
-                    "Mouse & Actions",
+                    tr(
+                        "starling.launcher.controls.picker.mouse_actions",
+                        "Mouse & Actions",
+                    ),
                     if mcpe_exclusive {
-                        "Bind 1 mouse/action (clears key)"
+                        tr(
+                            "starling.launcher.controls.picker.bind_mouse",
+                            "Bind 1 mouse/action (clears key)",
+                        )
                     } else {
-                        "LMB, RMB, MMB, Scroll, Look & Actions"
+                        tr(
+                            "starling.launcher.controls.picker.mouse_actions_hint",
+                            "LMB, RMB, MMB, Scroll, Look & Actions",
+                        )
                     },
                 ),
             ] {
@@ -1376,14 +1590,14 @@ fn draw_input_picker_modal(
                     13.0,
                     [r[0] + 6.0, r[1] + 14.0, r[2] - 12.0, 24.0],
                     text_c,
-                    title,
+                    &title,
                 );
                 ui.centered_fit(
                     Face::Regular,
                     10.0,
                     [r[0] + 6.0, r[1] + 40.0, r[2] - 12.0, 22.0],
                     muted_c,
-                    sub,
+                    &sub,
                 );
             }
             let r_sys = [dx + 16.0, dy + 138.0, dw - 32.0, 34.0];
@@ -1394,13 +1608,22 @@ fn draw_input_picker_modal(
                 10.8,
                 r_sys,
                 accent,
-                "⌨ Type / Capture Key (System / Physical Keyboard)",
+                &tr(
+                    "starling.launcher.controls.picker.capture_key",
+                    "⌨ Type / Capture Key (System / Physical Keyboard)",
+                ),
             );
             if for_custom_send {
                 let r_can = [dx + 16.0, dy + 180.0, dw - 32.0, 36.0];
                 ui.rounded(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, bg_hi);
                 ui.border(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, border_c);
-                ui.centered_fit(Face::Medium, 11.0, r_can, text_c, "Cancel");
+                ui.centered_fit(
+                    Face::Medium,
+                    11.0,
+                    r_can,
+                    text_c,
+                    &tr("starling.launcher.controls.picker.cancel", "Cancel"),
+                );
             } else {
                 let r_clr = [dx + 16.0, dy + 180.0, cw, 36.0];
                 let r_can = [dx + 24.0 + cw, dy + 180.0, cw, 36.0];
@@ -1411,11 +1634,20 @@ fn draw_input_picker_modal(
                     11.0,
                     r_clr,
                     danger_c,
-                    "Clear / Unassign Slot",
+                    &tr(
+                        "starling.launcher.controls.picker.clear_slot",
+                        "Clear / Unassign Slot",
+                    ),
                 );
                 ui.rounded(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, bg_hi);
                 ui.border(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, border_c);
-                ui.centered_fit(Face::Medium, 11.0, r_can, text_c, "Cancel");
+                ui.centered_fit(
+                    Face::Medium,
+                    11.0,
+                    r_can,
+                    text_c,
+                    &tr("starling.launcher.controls.picker.cancel", "Cancel"),
+                );
             }
         }
         PickerStep::Keyboard { event_slot } => {
@@ -1427,13 +1659,20 @@ fn draw_input_picker_modal(
             ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
             ui.border(dx, dy, dw, dh, 18.0, accent);
             let title_str = if for_custom_send {
-                "Send Custom Input — Full PC Keyboard (Tap or Swipe)".to_owned()
+                tr(
+                    "starling.launcher.controls.picker.send_keyboard_title",
+                    "Send Custom Input — Full PC Keyboard (Tap or Swipe)",
+                )
             } else if mcpe_exclusive {
-                "MCPE Exclusive Keyboard Binding (Clears Mouse)".to_owned()
+                tr(
+                    "starling.launcher.controls.picker.mcpe_keyboard_title",
+                    "MCPE Exclusive Keyboard Binding (Clears Mouse)",
+                )
             } else {
-                format!(
-                    "Event Slot #{} — Full PC Keyboard (Tap or Swipe)",
-                    event_slot + 1
+                trf(
+                    "starling.launcher.controls.picker.event_keyboard_title",
+                    "Event Slot #%s — Full PC Keyboard (Tap or Swipe)",
+                    &[&(event_slot + 1)],
                 )
             };
             ui.text_clipped(
@@ -1450,10 +1689,22 @@ fn draw_input_picker_modal(
             let b_right = [dx + dw - 134.0, dy + 8.0, 56.0, 26.0];
             let b_back = [dx + dw - 72.0, dy + 8.0, 58.0, 26.0];
             for (r, lbl) in [
-                (b_ime, "⌨ Sys Key"),
-                (b_left, "◀ Left"),
-                (b_right, "Right ▶"),
-                (b_back, "Back"),
+                (
+                    b_ime,
+                    &tr("starling.launcher.controls.picker.sys_key", "⌨ Sys Key"),
+                ),
+                (
+                    b_left,
+                    &tr("starling.launcher.controls.picker.left", "◀ Left"),
+                ),
+                (
+                    b_right,
+                    &tr("starling.launcher.controls.picker.right", "Right ▶"),
+                ),
+                (
+                    b_back,
+                    &tr("starling.launcher.controls.utility.back", "Back"),
+                ),
             ] {
                 ui.rounded(r[0], r[1], r[2], r[3], 8.0, bg_hi);
                 ui.border(r[0], r[1], r[2], r[3], 8.0, border_c);
@@ -1503,13 +1754,20 @@ fn draw_input_picker_modal(
             ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
             ui.border(dx, dy, dw, dh, 18.0, accent);
             let title_str = if for_custom_send {
-                "Send Custom Input — Mouse Buttons, Wheel & Actions".to_owned()
+                tr(
+                    "starling.launcher.controls.picker.send_mouse_title",
+                    "Send Custom Input — Mouse Buttons, Wheel & Actions",
+                )
             } else if mcpe_exclusive {
-                "MCPE Exclusive Mouse/Action Binding (Clears Keyboard Binding)".to_owned()
+                tr(
+                    "starling.launcher.controls.picker.mcpe_mouse_title",
+                    "MCPE Exclusive Mouse/Action Binding (Clears Keyboard Binding)",
+                )
             } else {
-                format!(
-                    "Event Slot #{} — Mouse Buttons, Wheel, Look & Actions",
-                    event_slot + 1
+                trf(
+                    "starling.launcher.controls.picker.event_mouse_title",
+                    "Event Slot #%s — Mouse Buttons, Wheel, Look & Actions",
+                    &[&(event_slot + 1)],
                 )
             };
             ui.text(
@@ -1523,7 +1781,13 @@ fn draw_input_picker_modal(
             let b_back = [dx + dw - 72.0, dy + 8.0, 58.0, 26.0];
             ui.rounded(b_back[0], b_back[1], b_back[2], b_back[3], 8.0, bg_hi);
             ui.border(b_back[0], b_back[1], b_back[2], b_back[3], 8.0, border_c);
-            ui.centered_fit(Face::SemiBold, 10.0, b_back, text_c, "Back");
+            ui.centered_fit(
+                Face::SemiBold,
+                10.0,
+                b_back,
+                text_c,
+                &tr("starling.launcher.controls.utility.back", "Back"),
+            );
 
             let cols = 3usize;
             let rows = MOUSE_AND_ACTION_ITEMS.len().div_ceil(cols).max(1);
@@ -1533,7 +1797,7 @@ fn draw_input_picker_modal(
             let gh = dh - 50.0;
             let cw = (gw - (cols as f32 - 1.0) * 6.0) / cols as f32;
             let ch = ((gh - (rows as f32 - 1.0) * 4.0) / rows as f32).clamp(21.0, 32.0);
-            for (i, (lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
+            for (i, (key, lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
                 let col = i % cols;
                 let row = i / cols;
                 let cx = gx + col as f32 * (cw + 6.0);
@@ -1560,7 +1824,7 @@ fn draw_input_picker_modal(
                     9.5,
                     [cx + 3.0, cy, cw - 6.0, ch],
                     if is_mouse { accent } else { text_c },
-                    lbl,
+                    &tr(key, lbl),
                 );
             }
         }
@@ -2160,7 +2424,7 @@ impl TouchUi {
                     let gh = mdh - 50.0;
                     let mcw = (gw - (cols as f32 - 1.0) * 6.0) / cols as f32;
                     let mch = ((gh - (rows as f32 - 1.0) * 4.0) / rows as f32).clamp(21.0, 32.0);
-                    for (i, (_lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
+                    for (i, (_, _, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
                         let col = i % cols;
                         let row = i / cols;
                         let icx = gx + col as f32 * (mcw + 6.0);
@@ -2913,7 +3177,10 @@ impl TouchUi {
             dx + 52.0,
             dy + 8.0,
             text_c,
-            "Starling Control Hub",
+            &tr(
+                "starling.launcher.controls.hub.title",
+                "Starling Control Hub",
+            ),
         );
         // The line under the title gives way to the Launcher button on a narrow hub.
         if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
@@ -2923,16 +3190,22 @@ impl TouchUi {
                 dx + 52.0,
                 dy + 25.0,
                 muted_c,
-                "Configure touch controls, virtual mouse & feedback",
+                &tr(
+                    "starling.launcher.controls.hub.subtitle",
+                    "Configure touch controls, virtual mouse & feedback",
+                ),
             );
         }
 
         // Active Control System Pill Badge in Header
-        let mode_badge_txt = if settings.control_style == ControlStyle::Mcpe {
-            "MCPE Controls"
+        let mode_badge_txt = &(if settings.control_style == ControlStyle::Mcpe {
+            tr(
+                "starling.launcher.controls.hub.mcpe_controls",
+                "MCPE Controls",
+            )
         } else {
-            "GoyControl HUD"
-        };
+            tr("starling.launcher.controls.hub.goy_hud", "GoyControl HUD")
+        });
         let badge_w = 104.0;
         let badge_r = [dx + dw - 188.0, dy + 11.0, badge_w, 26.0];
         if badge_r[0] > dx + 220.0 {
@@ -2948,22 +3221,49 @@ impl TouchUi {
         if let Some(r) = hub_launcher_button(dx, dy, dw) {
             ui.rounded(r[0], r[1], r[2], r[3], 9.0, card_bg);
             ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
-            ui.centered_fit(Face::SemiBold, 11.0, r, text_c, "Launcher");
+            ui.centered_fit(
+                Face::SemiBold,
+                11.0,
+                r,
+                text_c,
+                &crate::lang::get_or("starling.launcher.button", "Launcher"),
+            );
         }
 
-        // "Done" Button in top-right
+        // &tr("starling.launcher.controls.hub.done", "Done") Button in top-right
         let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
         ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
         ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
-        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
+        ui.centered_fit(
+            Face::SemiBold,
+            11.0,
+            done_r,
+            text_c,
+            &tr("starling.launcher.controls.hub.done", "Done"),
+        );
 
         // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
-        let tabs: [(Icon, &str); 5] = [
-            (Icon::HorizonLogo, "Recommended"),
-            (Icon::Gamepad, "Controls"),
-            (Icon::Crosshair, "Aiming"),
-            (Icon::MicrosoftGrid, "Buttons"),
-            (Icon::Flask, "Advanced"),
+        let tabs: [(Icon, &String); 5] = [
+            (
+                Icon::HorizonLogo,
+                &tr("starling.launcher.controls.tab.recommended", "Recommended"),
+            ),
+            (
+                Icon::Gamepad,
+                &tr("starling.launcher.controls.tab.controls", "Controls"),
+            ),
+            (
+                Icon::Crosshair,
+                &tr("starling.launcher.controls.tab.aiming", "Aiming"),
+            ),
+            (
+                Icon::MicrosoftGrid,
+                &tr("starling.launcher.controls.tab.buttons", "Buttons"),
+            ),
+            (
+                Icon::Flask,
+                &tr("starling.launcher.controls.tab.advanced", "Advanced"),
+            ),
         ];
         let tab_start_y = dy + 54.0;
         for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
@@ -3043,7 +3343,10 @@ impl TouchUi {
                     cx,
                     body_y,
                     muted_c,
-                    "REAL-TIME 3D RESOLUTION & PERFORMANCE",
+                    &tr(
+                        "starling.launcher.controls.section.resolution",
+                        "REAL-TIME 3D RESOLUTION & PERFORMANCE",
+                    ),
                 );
                 let res_y = body_y + 18.0;
                 ui.rounded(cx, res_y, cw, 78.0, 11.0, card_bg);
@@ -3054,7 +3357,10 @@ impl TouchUi {
                     cx + 14.0,
                     res_y + 6.0,
                     text_c,
-                    "Real-Time 3D Resolution Scale (Zero-Lag)",
+                    &tr(
+                        "starling.launcher.controls.row.resolution_scale",
+                        "Real-Time 3D Resolution Scale (Zero-Lag)",
+                    ),
                 );
                 let res_pct = settings.resolution_scale_percent.clamp(25, 100);
                 let res_txt = format!("{res_pct}%");
@@ -3124,7 +3430,10 @@ impl TouchUi {
                     cx,
                     body_y + 102.0,
                     muted_c,
-                    "FAST AIM, VIRTUAL MOUSE & CONTROLS",
+                    &tr(
+                        "starling.launcher.controls.section.fast_aim",
+                        "FAST AIM, VIRTUAL MOUSE & CONTROLS",
+                    ),
                 );
                 let sens_y = body_y + 118.0;
                 ui.rounded(cx, sens_y, cw, 50.0, 11.0, card_bg);
@@ -3135,7 +3444,10 @@ impl TouchUi {
                     cx + 14.0,
                     sens_y + 6.0,
                     text_c,
-                    "Touch Look Sensitivity",
+                    &tr(
+                        "starling.launcher.controls.row.look_sensitivity",
+                        "Touch Look Sensitivity",
+                    ),
                 );
                 let pct_txt = format!("{:.0}%", settings.sensitivity * 100.0);
                 let pill_w = 48.0;
@@ -3175,8 +3487,14 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 176.0,
-                    "Virtual Mouse Button",
-                    "Off by default; enable for desktop pointer in menus & inventory",
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_button",
+                        "Virtual Mouse Button",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_button_hint",
+                        "Off by default; enable for desktop pointer in menus & inventory",
+                    ),
                     Some(settings.virtual_mouse_enabled),
                     None,
                 );
@@ -3184,8 +3502,14 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 230.,
-                    "Keyboard Button",
-                    "Show Keys beside Back; fields still open the keyboard automatically",
+                    &tr(
+                        "starling.launcher.controls.row.keyboard_button",
+                        "Keyboard Button",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.keyboard_button_hint",
+                        "Show Keys beside Back; fields still open the keyboard automatically",
+                    ),
                     Some(settings.keyboard_button),
                     None,
                 );
@@ -3198,7 +3522,10 @@ impl TouchUi {
                     cx + 14.0,
                     spd_y + 6.0,
                     text_c,
-                    "Virtual Mouse Speed",
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_speed",
+                        "Virtual Mouse Speed",
+                    ),
                 );
                 let spd_pct = format!("{:.0}%", settings.virtual_mouse_sensitivity * 100.0);
                 ui.rounded(
@@ -3241,13 +3568,30 @@ impl TouchUi {
 
                 let act_y = body_y + 342.0;
                 let half_w = (cw - 10.0) * 0.5;
-                let sys_sub = format!("Active: {}", settings.control_style.label());
+                let sys_sub = trf(
+                    "starling.launcher.controls.hub.active",
+                    "Active: %s",
+                    &[&settings.control_style.label()],
+                );
                 for (i, (ic, title, sub)) in [
-                    (Icon::Gamepad, "Switch Control System", sys_sub.as_str()),
+                    (
+                        Icon::Gamepad,
+                        &tr(
+                            "starling.launcher.controls.row.switch_system",
+                            "Switch Control System",
+                        ),
+                        &sys_sub,
+                    ),
                     (
                         Icon::MicrosoftGrid,
-                        "Customize Controls",
-                        "Open layout & property studio",
+                        &tr(
+                            "starling.launcher.controls.row.customize",
+                            "Customize Controls",
+                        ),
+                        &tr(
+                            "starling.launcher.controls.row.customize_hint",
+                            "Open layout & property studio",
+                        ),
                     ),
                 ]
                 .into_iter()
@@ -3265,29 +3609,68 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 394.0,
-                    "In-Game Animations",
-                    "Animated block textures, view bobbing, FOV transitions & menu motion",
+                    &tr(
+                        "starling.launcher.controls.row.animations",
+                        "In-Game Animations",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.animations_hint",
+                        "Animated block textures, view bobbing, FOV transitions & menu motion",
+                    ),
                     Some(!settings.disable_game_animations),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 448.0,
-                    "Pause in the Background",
-                    "Pause the game and its sound when Starling leaves the screen",
+                    &tr(
+                        "starling.launcher.controls.row.pause_background",
+                        "Pause in the Background",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.pause_background_hint",
+                        "Pause the game and its sound when Starling leaves the screen",
+                    ),
                     Some(self.pause_in_background),
                     None,
                 );
             }
             1 => {
                 // 1. Control Mode Section
-                ui.text(Face::SemiBold, 10.2, cx, body_y, muted_c, "CONTROL MODE");
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y,
+                    muted_c,
+                    &tr(
+                        "starling.launcher.controls.section.control_mode",
+                        "CONTROL MODE",
+                    ),
+                );
                 let mode_y = body_y + 18.0;
                 let half_w = (cw - 10.0) * 0.5;
                 let is_mcpe = settings.control_style == ControlStyle::Mcpe;
                 for (i, (title, sub, sel)) in [
-                    ("MCPE (Default)", "Vanilla touch controls", is_mcpe),
-                    ("GoyControl", "Custom layout & keybinds", !is_mcpe),
+                    (
+                        &tr(
+                            "starling.launcher.controls.row.mcpe_default",
+                            "MCPE (Default)",
+                        ),
+                        &tr(
+                            "starling.launcher.controls.row.mcpe_hint",
+                            "Vanilla touch controls",
+                        ),
+                        is_mcpe,
+                    ),
+                    (
+                        &tr("starling.launcher.controls.row.goycontrol", "GoyControl"),
+                        &tr(
+                            "starling.launcher.controls.row.goycontrol_hint",
+                            "Custom layout & keybinds",
+                        ),
+                        !is_mcpe,
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -3338,17 +3721,30 @@ impl TouchUi {
                     settings.control_style.section_title(),
                 );
                 let act_y = body_y + 84.0;
-                let active_preset_lbl = format!("Preset: {}", settings.preset_name);
+                let active_preset_lbl = trf(
+                    "starling.launcher.controls.hub.preset",
+                    "Preset: %s",
+                    &[&settings.preset_name],
+                );
                 for (i, (ic, title, sub)) in [
                     (
                         Icon::MicrosoftGrid,
-                        "Customize Controls",
-                        "Open layout editor",
+                        &tr(
+                            "starling.launcher.controls.row.customize",
+                            "Customize Controls",
+                        ),
+                        &tr(
+                            "starling.launcher.controls.row.customize_editor_hint",
+                            "Open layout editor",
+                        ),
                     ),
                     (
                         Icon::Settings,
-                        "Control Presets",
-                        active_preset_lbl.as_str(),
+                        &tr(
+                            "starling.launcher.controls.row.control_presets",
+                            "Control Presets",
+                        ),
+                        &active_preset_lbl,
                     ),
                 ]
                 .into_iter()
@@ -3378,7 +3774,10 @@ impl TouchUi {
                     cx,
                     body_y + 132.0,
                     muted_c,
-                    "POINTER, CAMERA & AIM",
+                    &tr(
+                        "starling.launcher.controls.section.pointer_camera",
+                        "POINTER, CAMERA & AIM",
+                    ),
                 );
                 let sens_y = body_y + 148.0;
                 ui.rounded(cx, sens_y, cw, 50.0, 11.0, card_bg);
@@ -3389,7 +3788,10 @@ impl TouchUi {
                     cx + 14.0,
                     sens_y + 6.0,
                     text_c,
-                    "Touch Look Sensitivity",
+                    &tr(
+                        "starling.launcher.controls.row.look_sensitivity",
+                        "Touch Look Sensitivity",
+                    ),
                 );
                 let pct_txt = format!("{:.0}%", settings.sensitivity * 100.0);
                 let pill_w = 48.0;
@@ -3430,24 +3832,39 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 206.0,
-                    "Virtual Mouse Button",
-                    "Windows 11 pointer; auto-shows when MCPE controls are hidden",
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_button",
+                        "Virtual Mouse Button",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_windows_hint",
+                        "Windows 11 pointer; auto-shows when MCPE controls are hidden",
+                    ),
                     Some(settings.virtual_mouse_enabled),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 260.0,
-                    "Invert Y-Axis",
-                    "Reverse vertical camera look direction",
+                    &tr("starling.launcher.controls.row.invert_y", "Invert Y-Axis"),
+                    &tr(
+                        "starling.launcher.controls.row.invert_y_hint",
+                        "Reverse vertical camera look direction",
+                    ),
                     Some(settings.invert_y),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 314.0,
-                    "Split Touch (Aim & Look)",
-                    "Use center crosshair instead of tap-anywhere interaction",
+                    &tr(
+                        "starling.launcher.controls.row.split_touch",
+                        "Split Touch (Aim & Look)",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.split_touch_hint",
+                        "Use center crosshair instead of tap-anywhere interaction",
+                    ),
                     Some(settings.crosshair()),
                     None,
                 );
@@ -3476,23 +3893,39 @@ impl TouchUi {
                     cx,
                     body_y,
                     muted_c,
-                    "AIMING, VIRTUAL MOUSE & GYROSCOPE",
+                    &tr(
+                        "starling.launcher.controls.section.aiming_gyro",
+                        "AIMING, VIRTUAL MOUSE & GYROSCOPE",
+                    ),
                 );
                 let move_lbl = match settings.mode {
-                    crate::android_controls::Mode::Dpad => "D-Pad + Crosshair/Touch",
-                    crate::android_controls::Mode::Crosshair => "Joystick + Crosshair",
-                    crate::android_controls::Mode::Tap => "Joystick + Tap to Interact",
+                    crate::android_controls::Mode::Dpad => &tr(
+                        "starling.launcher.controls.mode.dpad_crosshair",
+                        "D-Pad + Crosshair/Touch",
+                    ),
+                    crate::android_controls::Mode::Crosshair => &tr(
+                        "starling.launcher.controls.mode.joystick_crosshair",
+                        "Joystick + Crosshair",
+                    ),
+                    crate::android_controls::Mode::Tap => &tr(
+                        "starling.launcher.controls.mode.joystick_tap",
+                        "Joystick + Tap to Interact",
+                    ),
                 };
                 let area_lbl = settings.joystick_style.move_area.label();
-                let gyro_spd_lbl = format!(
-                    "Tilt Multiplier ({:.0}%) — Tap left (−) or right (+)",
-                    settings.gyro_sensitivity * 100.0
+                let gyro_spd_lbl = trf(
+                    "starling.launcher.controls.row.tilt_multiplier",
+                    "Tilt Multiplier (%s%%) — Tap left (−) or right (+)",
+                    &[&format!("{:.0}", settings.gyro_sensitivity * 100.0)],
                 );
                 let step = 54.0;
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0,
-                    "Movement & Aim Mode",
+                    &tr(
+                        "starling.launcher.controls.row.movement_aim_mode",
+                        "Movement & Aim Mode",
+                    ),
                     move_lbl,
                     None,
                     None,
@@ -3500,7 +3933,10 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step,
-                    "Joystick Active Zone",
+                    &tr(
+                        "starling.launcher.controls.row.joystick_zone",
+                        "Joystick Active Zone",
+                    ),
                     area_lbl,
                     None,
                     None,
@@ -3508,8 +3944,14 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step * 2.0,
-                    "Virtual Mouse Button",
-                    "Authoritative toggle for MCPE and GoyControl menus",
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_button",
+                        "Virtual Mouse Button",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_authoritative_hint",
+                        "Authoritative toggle for MCPE and GoyControl menus",
+                    ),
                     Some(settings.virtual_mouse_enabled),
                     None,
                 );
@@ -3524,7 +3966,10 @@ impl TouchUi {
                     cx + 14.0,
                     spd_y + 6.0,
                     text_c,
-                    "Virtual Mouse Speed",
+                    &tr(
+                        "starling.launcher.controls.row.virtual_mouse_speed",
+                        "Virtual Mouse Speed",
+                    ),
                 );
                 let spd_pct = format!("{:.0}%", settings.virtual_mouse_sensitivity * 100.0);
                 let spd_pill_w = 48.0;
@@ -3585,7 +4030,10 @@ impl TouchUi {
                     cx + 14.0,
                     size_y + 6.0,
                     text_c,
-                    "Pointer Size",
+                    &tr(
+                        "starling.launcher.controls.row.pointer_size",
+                        "Pointer Size",
+                    ),
                 );
                 let size_pct = format!("{:.0}%", settings.virtual_mouse_pointer_scale * 100.0);
                 let size_pill_w = 48.0;
@@ -3645,8 +4093,14 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 296.0,
-                    "Gyroscope Aiming",
-                    "Tilt device for fine camera and bow aiming",
+                    &tr(
+                        "starling.launcher.controls.row.gyro_aiming",
+                        "Gyroscope Aiming",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.gyro_aiming_hint",
+                        "Tilt device for fine camera and bow aiming",
+                    ),
                     Some(settings.gyroscope),
                     None,
                 );
@@ -3660,7 +4114,10 @@ impl TouchUi {
                     cx + 14.0,
                     gyro_y + 6.0,
                     text_c,
-                    "Gyroscope Sensitivity",
+                    &tr(
+                        "starling.launcher.controls.row.gyro_sensitivity",
+                        "Gyroscope Sensitivity",
+                    ),
                 );
                 let gyro_pct = format!("{:.0}%", settings.gyro_sensitivity * 100.0);
                 let gyro_pill_w = 48.0;
@@ -3720,16 +4177,28 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 234.,
-                    "Offhand Button",
-                    "Show the swap-hands button",
+                    &tr(
+                        "starling.launcher.controls.row.offhand_button",
+                        "Offhand Button",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.offhand_button_hint",
+                        "Show the swap-hands button",
+                    ),
                     Some(settings.offhand_button),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 288.,
-                    "Separate Shield Button",
-                    "Off uses crouching to raise the shield",
+                    &tr(
+                        "starling.launcher.controls.row.shield_button",
+                        "Separate Shield Button",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.shield_button_hint",
+                        "Off uses crouching to raise the shield",
+                    ),
                     Some(settings.shield_button),
                     None,
                 );
@@ -3740,7 +4209,10 @@ impl TouchUi {
                     cx,
                     body_y,
                     muted_c,
-                    "BUTTON SIZING, HANDEDNESS & BEHAVIOR",
+                    &tr(
+                        "starling.launcher.controls.section.button_sizing",
+                        "BUTTON SIZING, HANDEDNESS & BEHAVIOR",
+                    ),
                 );
                 let step = 54.0;
                 let scale_y = body_y + 18.0;
@@ -3752,7 +4224,10 @@ impl TouchUi {
                     cx + 14.0,
                     scale_y + 6.0,
                     text_c,
-                    "Global Button Scale",
+                    &tr(
+                        "starling.launcher.controls.row.button_scale",
+                        "Global Button Scale",
+                    ),
                 );
                 let sc_pct = format!("{:.0}%", settings.button_scale * 100.0);
                 let sc_pill_w = 48.0;
@@ -3798,24 +4273,42 @@ impl TouchUi {
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step,
-                    "Left-Handed Layout",
-                    "Mirror movement and action buttons horizontally",
+                    &tr(
+                        "starling.launcher.controls.row.left_handed",
+                        "Left-Handed Layout",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.left_handed_hint",
+                        "Mirror movement and action buttons horizontally",
+                    ),
                     Some(settings.left_handed),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step * 2.0,
-                    "Toggle Sprint",
-                    "Latch sprint on tap instead of holding",
+                    &tr(
+                        "starling.launcher.controls.row.toggle_sprint",
+                        "Toggle Sprint",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.toggle_sprint_hint",
+                        "Latch sprint on tap instead of holding",
+                    ),
                     Some(settings.sprint_toggle || settings.toggle_sprint),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step * 3.0,
-                    "Inventory Walk Controls",
-                    "Keep movement controls active while inventory is open",
+                    &tr(
+                        "starling.launcher.controls.row.inventory_walk",
+                        "Inventory Walk Controls",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.inventory_walk_hint",
+                        "Keep movement controls active while inventory is open",
+                    ),
                     Some(settings.inventory_controls),
                     None,
                 );
@@ -3828,7 +4321,10 @@ impl TouchUi {
                     cx,
                     body_y,
                     muted_c,
-                    "FEEDBACK, GAMEPLAY & SHORTCUTS",
+                    &tr(
+                        "starling.launcher.controls.section.feedback",
+                        "FEEDBACK, GAMEPLAY & SHORTCUTS",
+                    ),
                 );
                 let step = 54.0;
                 let feedback_width = (cw - 8.0) * 0.5;
@@ -3846,11 +4342,17 @@ impl TouchUi {
                     11.0,
                     [cx, body_y + 18.0, feedback_width, 46.0],
                     text_c,
-                    if settings.ui_vibrate {
-                        "UI vibration: ON"
+                    &(if settings.ui_vibrate {
+                        tr(
+                            "starling.launcher.controls.row.ui_vibration_on",
+                            "UI vibration: ON",
+                        )
                     } else {
-                        "UI vibration: OFF"
-                    },
+                        tr(
+                            "starling.launcher.controls.row.ui_vibration_off",
+                            "UI vibration: OFF",
+                        )
+                    }),
                 );
                 ui.centered_fit(
                     Face::SemiBold,
@@ -3862,25 +4364,40 @@ impl TouchUi {
                         46.0,
                     ],
                     text_c,
-                    if settings.vibrate {
-                        "Gameplay vibration: ON"
+                    &(if settings.vibrate {
+                        tr(
+                            "starling.launcher.controls.row.gameplay_vibration_on",
+                            "Gameplay vibration: ON",
+                        )
                     } else {
-                        "Gameplay vibration: OFF"
-                    },
+                        tr(
+                            "starling.launcher.controls.row.gameplay_vibration_off",
+                            "Gameplay vibration: OFF",
+                        )
+                    }),
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step,
-                    "Auto-Jump",
-                    "Automatically jump when walking into 1-block ledges",
+                    &tr("starling.launcher.controls.row.auto_jump", "Auto-Jump"),
+                    &tr(
+                        "starling.launcher.controls.row.auto_jump_hint",
+                        "Automatically jump when walking into 1-block ledges",
+                    ),
                     Some(settings.auto_jump),
                     None,
                 );
                 draw_toggle_row(
                     &mut ui,
                     body_y + 18.0 + step * 2.0,
-                    "Apply Standard Menu Visibility",
-                    "Reset in-game vs in-menu visibility flags for active system",
+                    &tr(
+                        "starling.launcher.controls.row.standard_visibility",
+                        "Apply Standard Menu Visibility",
+                    ),
+                    &tr(
+                        "starling.launcher.controls.row.standard_visibility_hint",
+                        "Reset in-game vs in-menu visibility flags for active system",
+                    ),
                     None,
                     None,
                 );
@@ -3890,13 +4407,23 @@ impl TouchUi {
                     cx,
                     body_y + 182.0,
                     muted_c,
-                    "QUICK DESKTOP KEYS & CUSTOM INPUT",
+                    &tr(
+                        "starling.launcher.controls.section.quick_keys",
+                        "QUICK DESKTOP KEYS & CUSTOM INPUT",
+                    ),
                 );
                 let ky = body_y + 198.0;
                 let kw = (cw - 25.0) / 6.0;
-                for (i, lbl) in ["F1", "F3", "F5", "Inv", "Chat", "Keys"]
-                    .into_iter()
-                    .enumerate()
+                for (i, lbl) in [
+                    "F1".to_owned(),
+                    "F3".to_owned(),
+                    "F5".to_owned(),
+                    tr("starling.launcher.controls.utility.inventory", "Inv"),
+                    tr("starling.launcher.controls.utility.chat", "Chat"),
+                    tr("starling.launcher.controls.utility.keys", "Keys"),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     let rx = cx + i as f32 * (kw + 5.0);
                     ui.rounded(rx, ky, kw, 36.0, 9.0, card_bg);
@@ -3906,7 +4433,7 @@ impl TouchUi {
                         10.5,
                         [rx + 2.0, ky, kw - 4.0, 36.0],
                         text_c,
-                        lbl,
+                        &lbl,
                     );
                 }
                 let send_y = body_y + 244.0;
@@ -3919,7 +4446,10 @@ impl TouchUi {
                     cx + 38.0,
                     send_y + 5.0,
                     text_c,
-                    "Send Custom Input (Keyboard / Mouse / Action)",
+                    &tr(
+                        "starling.launcher.controls.row.send_custom",
+                        "Send Custom Input (Keyboard / Mouse / Action)",
+                    ),
                 );
                 ui.text(
                     Face::Regular,
@@ -3927,7 +4457,10 @@ impl TouchUi {
                     cx + 38.0,
                     send_y + 21.0,
                     muted_c,
-                    "Open 104-key PC keyboard, mouse buttons, scroll wheel & actions",
+                    &tr(
+                        "starling.launcher.controls.row.send_custom_hint",
+                        "Open 104-key PC keyboard, mouse buttons, scroll wheel & actions",
+                    ),
                 );
                 ui.text(
                     Face::SemiBold,
@@ -3954,7 +4487,7 @@ impl TouchUi {
                     10.8,
                     [cx, sys_y, half, 38.0],
                     danger_c,
-                    "Force Kill",
+                    &tr("starling.launcher.controls.row.force_kill", "Force Kill"),
                 );
                 ui.rounded(cx + half + 10.0, sys_y, half, 38.0, 10.0, card_bg);
                 ui.border(cx + half + 10.0, sys_y, half, 38.0, 10.0, border_c);
@@ -3963,7 +4496,7 @@ impl TouchUi {
                     10.8,
                     [cx + half + 10.0, sys_y, half, 38.0],
                     text_c,
-                    "Open Logs",
+                    &tr("starling.launcher.controls.row.open_logs", "Open Logs"),
                 );
             }
         }
@@ -3996,7 +4529,11 @@ impl TouchUi {
                 mdx + 16.0,
                 mdy + 10.0,
                 text_c,
-                &format!("{} — Control Presets", settings.control_style.label()),
+                &trf(
+                    "starling.launcher.controls.preset.modal_title",
+                    "%s — Control Presets",
+                    &[&settings.control_style.label()],
+                ),
             );
             ui.text(
                 Face::Regular,
@@ -4004,15 +4541,22 @@ impl TouchUi {
                 mdx + 16.0,
                 mdy + 27.0,
                 muted_c,
-                &format!(
-                    "Independent presets stored in controls/{}/",
-                    settings.control_style.storage_subdir()
+                &trf(
+                    "starling.launcher.controls.preset.stored_in",
+                    "Independent presets stored in controls/%s/",
+                    &[&settings.control_style.storage_subdir()],
                 ),
             );
             let back_r = [mdx + mdw - 78.0, mdy + 10.0, 64.0, 28.0];
             ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, card_bg);
             ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, border_c);
-            ui.centered_fit(Face::SemiBold, 10.5, back_r, text_c, "Back");
+            ui.centered_fit(
+                Face::SemiBold,
+                10.5,
+                back_r,
+                text_c,
+                &tr("starling.launcher.controls.utility.back", "Back"),
+            );
 
             let list_y = mdy + 48.0;
             let row_h = 46.0;
@@ -4065,7 +4609,11 @@ impl TouchUi {
                     ui.rounded(rx + 3.5, rcy + 3.5, 7.0, 7.0, 3.5, accent_hi);
                 }
                 let title = if preset.is_default {
-                    format!("{} (Protected Default)", preset.name)
+                    trf(
+                        "starling.launcher.controls.preset.protected_default",
+                        "%s (Protected Default)",
+                        &[&preset.name],
+                    )
                 } else {
                     preset.name.clone()
                 };
@@ -4142,7 +4690,7 @@ impl TouchUi {
                     copy_r[0] + 24.0,
                     copy_r[1] + 7.0,
                     text_c,
-                    "Copy",
+                    &tr("starling.launcher.controls.preset.copy", "Copy"),
                 );
             }
         }
@@ -4162,11 +4710,17 @@ impl TouchUi {
                 mdx + 14.0,
                 mdy + 10.0,
                 text_c,
-                if dlg.is_copy {
-                    "Copy Preset Layout — Enter Name & Description"
+                &(if dlg.is_copy {
+                    tr(
+                        "starling.launcher.controls.preset.copy_title",
+                        "Copy Preset Layout — Enter Name & Description",
+                    )
                 } else {
-                    "Edit Preset Name & Description"
-                },
+                    tr(
+                        "starling.launcher.controls.preset.edit_title",
+                        "Edit Preset Name & Description",
+                    )
+                }),
             );
             let cancel_r = [mdx + mdw - 76.0, mdy + 10.0, 64.0, 26.0];
             ui.rounded(
@@ -4185,7 +4739,13 @@ impl TouchUi {
                 8.0,
                 border_c,
             );
-            ui.centered_fit(Face::SemiBold, 10.0, cancel_r, text_c, "Cancel");
+            ui.centered_fit(
+                Face::SemiBold,
+                10.0,
+                cancel_r,
+                text_c,
+                &tr("starling.launcher.controls.picker.cancel", "Cancel"),
+            );
 
             let name_r = [mdx + 14.0, mdy + 42.0, (mdw - 36.0) * 0.45, 48.0];
             let desc_r = [
@@ -4199,9 +4759,15 @@ impl TouchUi {
                 name_r[1],
                 name_r[2],
                 name_r[3],
-                "PRESET NAME",
+                &tr(
+                    "starling.launcher.controls.preset.name_label",
+                    "PRESET NAME",
+                ),
                 dlg.name_input.as_str(),
-                "Tap to type",
+                &tr(
+                    "starling.launcher.controls.preset.tap_to_type",
+                    "Tap to type",
+                ),
                 !dlg.editing_desc,
             );
             ui.text_field(
@@ -4209,9 +4775,15 @@ impl TouchUi {
                 desc_r[1],
                 desc_r[2],
                 desc_r[3],
-                "DESCRIPTION",
+                &tr(
+                    "starling.launcher.controls.preset.description_label",
+                    "DESCRIPTION",
+                ),
                 dlg.desc_input.as_str(),
-                "Tap to type",
+                &tr(
+                    "starling.launcher.controls.preset.tap_to_type",
+                    "Tap to type",
+                ),
                 dlg.editing_desc,
             );
 
@@ -4219,7 +4791,10 @@ impl TouchUi {
                 mdx + 14.0,
                 mdy + 104.0,
                 mdw - 28.0,
-                "Tap a field to type; press Enter to close keyboard, then tap Save below.",
+                &tr(
+                    "starling.launcher.controls.preset.edit_hint",
+                    "Tap a field to type; press Enter to close keyboard, then tap Save below.",
+                ),
                 muted_c,
             );
 
@@ -4230,11 +4805,17 @@ impl TouchUi {
                 11.0,
                 save_r,
                 text_c,
-                if dlg.is_copy {
-                    "Create Independent Preset Copy"
+                &(if dlg.is_copy {
+                    tr(
+                        "starling.launcher.controls.preset.create_copy",
+                        "Create Independent Preset Copy",
+                    )
                 } else {
-                    "Save Preset Details"
-                },
+                    tr(
+                        "starling.launcher.controls.preset.save_details",
+                        "Save Preset Details",
+                    )
+                }),
             );
         }
 
@@ -4280,40 +4861,98 @@ fn clamp_editor_custom_selection(
     }
 }
 
-fn shape_name(shape: u8) -> &'static str {
+fn shape_name(shape: u8) -> String {
     match shape {
-        1 => "Square",
-        2 => "Circle/Pill",
-        3 => "Cut Octagon",
-        4 => "Diamond",
-        5 => "Hexagon",
-        _ => "Rounded",
+        1 => tr("starling.launcher.controls.shape.square", "Square"),
+        2 => tr(
+            "starling.launcher.controls.shape.circle_pill",
+            "Circle/Pill",
+        ),
+        3 => tr(
+            "starling.launcher.controls.shape.cut_octagon",
+            "Cut Octagon",
+        ),
+        4 => tr("starling.launcher.controls.shape.diamond", "Diamond"),
+        5 => tr("starling.launcher.controls.shape.hexagon", "Hexagon"),
+        _ => tr("starling.launcher.controls.shape.rounded", "Rounded"),
     }
 }
 
+/// An icon badge by id: the icon, its name's translation key, and the English it holds.
 pub fn control_icon_from_id(
     icon_id: u8,
-) -> Option<(crate::android_control_theme::Icon, &'static str)> {
+) -> Option<(
+    crate::android_control_theme::Icon,
+    &'static str,
+    &'static str,
+)> {
     use crate::android_control_theme::Icon;
     match icon_id {
-        1 => Some((Icon::Crosshair, "Crosshair")),
-        2 => Some((Icon::Gamepad, "Gamepad")),
-        3 => Some((Icon::Play, "Attack")),
-        4 => Some((Icon::Pause, "Pause")),
-        5 => Some((Icon::Settings, "Settings")),
-        6 => Some((Icon::Search, "Zoom")),
-        7 => Some((Icon::Check, "Confirm")),
-        8 => Some((Icon::Monitor, "Camera")),
-        9 => Some((Icon::Flask, "Use/Potion")),
-        10 => Some((Icon::Terminal, "Debug/Cmd")),
-        11 => Some((Icon::MicrosoftGrid, "Inventory")),
-        12 => Some((Icon::Share, "Swap/Drop")),
+        1 => Some((
+            Icon::Crosshair,
+            "starling.launcher.controls.icon.crosshair",
+            "Crosshair",
+        )),
+        2 => Some((
+            Icon::Gamepad,
+            "starling.launcher.controls.icon.gamepad",
+            "Gamepad",
+        )),
+        3 => Some((
+            Icon::Play,
+            "starling.launcher.controls.icon.attack",
+            "Attack",
+        )),
+        4 => Some((
+            Icon::Pause,
+            "starling.launcher.controls.icon.pause",
+            "Pause",
+        )),
+        5 => Some((
+            Icon::Settings,
+            "starling.launcher.controls.icon.settings",
+            "Settings",
+        )),
+        6 => Some((Icon::Search, "starling.launcher.controls.icon.zoom", "Zoom")),
+        7 => Some((
+            Icon::Check,
+            "starling.launcher.controls.icon.confirm",
+            "Confirm",
+        )),
+        8 => Some((
+            Icon::Monitor,
+            "starling.launcher.controls.icon.camera",
+            "Camera",
+        )),
+        9 => Some((
+            Icon::Flask,
+            "starling.launcher.controls.icon.use_potion",
+            "Use/Potion",
+        )),
+        10 => Some((
+            Icon::Terminal,
+            "starling.launcher.controls.icon.debug_cmd",
+            "Debug/Cmd",
+        )),
+        11 => Some((
+            Icon::MicrosoftGrid,
+            "starling.launcher.controls.icon.inventory",
+            "Inventory",
+        )),
+        12 => Some((
+            Icon::Share,
+            "starling.launcher.controls.icon.swap_drop",
+            "Swap/Drop",
+        )),
         _ => None,
     }
 }
 
-pub fn control_icon_label(icon_id: u8) -> &'static str {
-    control_icon_from_id(icon_id).map_or("Text Only", |(_, name)| name)
+pub fn control_icon_label(icon_id: u8) -> String {
+    control_icon_from_id(icon_id).map_or_else(
+        || tr("starling.launcher.controls.icon.text_only", "Text Only"),
+        |(_, key, fallback)| tr(key, fallback),
+    )
 }
 
 fn draw_button_icon_and_label(
@@ -4324,7 +4963,7 @@ fn draw_button_icon_and_label(
     fg_col: u32,
 ) {
     let [rx, ry, rw, rh] = rect;
-    if let Some((ic, _)) = control_icon_from_id(icon_id) {
+    if let Some((ic, _, _)) = control_icon_from_id(icon_id) {
         if !label.is_empty() && rw > rh * 1.35 {
             let ic_sz = (rh * 0.44).clamp(11.0, 18.0);
             ui.icon(ic, rx + 6.0, ry + (rh - ic_sz) * 0.5, ic_sz, fg_col);
@@ -4655,9 +5294,10 @@ pub fn draw_hud_editor(
                 zx + 10.0,
                 zy + 8.0,
                 accent,
-                &format!(
-                    "Joystick Active Zone: {}",
-                    tc.settings.joystick_style.move_area.label()
+                &trf(
+                    "starling.launcher.controls.editor.joystick_zone",
+                    "Joystick Active Zone: %s",
+                    &[&tc.settings.joystick_style.move_area.label()],
                 ),
             );
         }
@@ -4759,7 +5399,7 @@ pub fn draw_hud_editor(
                 8.0,
                 [rx, ry + rh - 11.0, rw, 10.0],
                 color::hex(0xFBBF24, 220),
-                "HIDDEN",
+                &tr("starling.launcher.controls.editor.hidden", "HIDDEN"),
             );
         }
         if is_sel {
@@ -4815,7 +5455,14 @@ pub fn draw_hud_editor(
         }
 
         if is_sel {
-            selected_rect_and_title = Some(([rx, ry, rw, rh], format!("Button: {label}")));
+            selected_rect_and_title = Some((
+                [rx, ry, rw, rh],
+                trf(
+                    "starling.launcher.controls.editor.button_title",
+                    "Button: %s",
+                    &[&label],
+                ),
+            ));
         }
     }
 
@@ -4836,7 +5483,11 @@ pub fn draw_hud_editor(
             ui.rounded(hx, hy, hw, hh, 3.0, accent);
             ui.border(hx, hy, hw, hh, 3.0, accent_fg);
         }
-        let tag = format!("{sel_name} (Drag corners/edges to resize)");
+        let tag = trf(
+            "starling.launcher.controls.editor.drag_resize",
+            "%s (Drag corners/edges to resize)",
+            &[&sel_name],
+        );
         let tw = (ui.measure(Face::SemiBold, 9.5, &tag) + 12.0).min(w - 16.0);
         let tx = (rx + (rw - tw) * 0.5).clamp(8.0, (w - tw - 8.0).max(8.0));
         let ty = if ry > 24.0 {
@@ -4938,7 +5589,13 @@ pub fn draw_hud_editor(
                     ui.icon(icon, r[0] + (iw - 18.0) * 0.5, r[1] + 10.0, 18.0, fg);
                 } else {
                     ui.icon(icon, r[0] + 10.0, r[1] + 11.0, 16.0, fg);
-                    ui.text(Face::SemiBold, 11.5, r[0] + 29.0, r[1] + 10.0, fg, lbl);
+                    let shown = match lbl {
+                        "Props" => tr("starling.launcher.controls.editor.props", "Props"),
+                        "Add" => tr("starling.launcher.controls.editor.add", "Add"),
+                        "Save" => tr("starling.launcher.controls.editor.save", "Save"),
+                        other => other.to_owned(),
+                    };
+                    ui.text(Face::SemiBold, 11.5, r[0] + 29.0, r[1] + 10.0, fg, &shown);
                 }
             }
             ix += iw + 4.0;
@@ -4980,7 +5637,10 @@ pub fn draw_hud_editor(
             dx + 18.0,
             dy + 16.0,
             text_c,
-            "Unsaved Layout Changes",
+            &tr(
+                "starling.launcher.controls.editor.unsaved_title",
+                "Unsaved Layout Changes",
+            ),
         );
         ui.text(
             Face::Regular,
@@ -4988,7 +5648,10 @@ pub fn draw_hud_editor(
             dx + 18.0,
             dy + 42.0,
             muted_c,
-            "You have modified your control layout in this session.",
+            &tr(
+                "starling.launcher.controls.editor.unsaved_body",
+                "You have modified your control layout in this session.",
+            ),
         );
         ui.text(
             Face::Regular,
@@ -4996,17 +5659,32 @@ pub fn draw_hud_editor(
             dx + 18.0,
             dy + 60.0,
             muted_c,
-            "Save your changes before leaving, or go back without saving?",
+            &tr(
+                "starling.launcher.controls.editor.unsaved_question",
+                "Save your changes before leaving, or go back without saving?",
+            ),
         );
         let bw = (dw - 44.0) * 0.5;
         let by = dy + dh - 50.0;
         let save_r = [dx + 18.0, by, bw, 36.0];
         let back_r = [dx + 26.0 + bw, by, bw, 36.0];
         ui.rounded(save_r[0], save_r[1], save_r[2], save_r[3], 10.0, accent);
-        ui.centered_fit(Face::SemiBold, 11.5, save_r, accent_fg, "Save");
+        ui.centered_fit(
+            Face::SemiBold,
+            11.5,
+            save_r,
+            accent_fg,
+            &tr("starling.launcher.controls.editor.save", "Save"),
+        );
         ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 10.0, bg_hi);
         ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 10.0, danger_c);
-        ui.centered_fit(Face::SemiBold, 11.5, back_r, danger_c, "Back");
+        ui.centered_fit(
+            Face::SemiBold,
+            11.5,
+            back_r,
+            danger_c,
+            &tr("starling.launcher.controls.utility.back", "Back"),
+        );
         ui.finish();
         return;
     }
@@ -5053,8 +5731,14 @@ pub fn draw_hud_editor(
         let is_mcpe_mode = tc.settings.control_style == ControlStyle::Mcpe;
         let (header_txt, sub_txt) = if is_joystick {
             (
-                "Joystick & Analog Base Inspector".to_owned(),
-                "Customize stick knob, analog base ring, active zone & visibility",
+                tr(
+                    "starling.launcher.controls.props.joystick_title",
+                    "Joystick & Analog Base Inspector",
+                ),
+                &tr(
+                    "starling.launcher.controls.props.joystick_sub",
+                    "Customize stick knob, analog base ring, active zone & visibility",
+                ),
             )
         } else if let Some(idx) = ed.selected_custom {
             let lbl = tc
@@ -5062,27 +5746,54 @@ pub fn draw_hud_editor(
                 .custom_buttons
                 .get(idx)
                 .map(|b| b.label())
-                .unwrap_or_else(|| "Button".into());
+                .unwrap_or_else(|| tr("starling.launcher.controls.props.button", "Button"));
             if is_mcpe_mode {
                 (
-                    format!("MCPE Custom Button — {lbl}"),
-                    "Exclusive Binding (Keyboard OR Mouse) • Icon, style & geometry",
+                    trf(
+                        "starling.launcher.controls.props.mcpe_button_title",
+                        "MCPE Custom Button — %s",
+                        &[&lbl],
+                    ),
+                    &tr(
+                        "starling.launcher.controls.props.mcpe_button_sub",
+                        "Exclusive Binding (Keyboard OR Mouse) • Icon, style & geometry",
+                    ),
                 )
             } else {
                 (
-                    format!("GoyControl Button — {lbl}"),
-                    "Customize visual style, icon badge, geometry, stroke & events",
+                    trf(
+                        "starling.launcher.controls.props.goy_button_title",
+                        "GoyControl Button — %s",
+                        &[&lbl],
+                    ),
+                    &tr(
+                        "starling.launcher.controls.props.goy_button_sub",
+                        "Customize visual style, icon badge, geometry, stroke & events",
+                    ),
                 )
             }
         } else if let Some(c) = ed.selected {
             (
-                format!("MCPE Component — {}", c.name()),
-                "Customize style, icon, opacity, shape, stroke & visibility",
+                trf(
+                    "starling.launcher.controls.props.component_title",
+                    "MCPE Component — %s",
+                    &[&c.name()],
+                ),
+                &tr(
+                    "starling.launcher.controls.props.component_sub",
+                    "Customize style, icon, opacity, shape, stroke & visibility",
+                ),
             )
         } else {
             (
-                "Component Properties".to_owned(),
-                "Configure control appearance & behavior",
+                tr(
+                    "starling.launcher.controls.props.title",
+                    "Component Properties",
+                ),
+                &tr(
+                    "starling.launcher.controls.props.sub",
+                    "Configure control appearance & behavior",
+                ),
             )
         };
         let cur_pl = if let Some(idx) = ed.selected_custom {
@@ -5175,7 +5886,13 @@ pub fn draw_hud_editor(
         ui.rounded(
             close_r[0], close_r[1], close_r[2], close_r[3], 13.0, st_cyan,
         );
-        ui.centered_fit(Face::SemiBold, 10.2, close_r, st_cyan_fg, "✓ Done");
+        ui.centered_fit(
+            Face::SemiBold,
+            10.2,
+            close_r,
+            st_cyan_fg,
+            &tr("starling.launcher.controls.props.done", "✓ Done"),
+        );
 
         // Full-Width M3 Workspace Area (single clean top segmented tab bar, no duplicate left rail)
         let wx = dx + 14.0;
@@ -5187,12 +5904,34 @@ pub fn draw_hud_editor(
         ui.rounded(wx, tab_y - 2.0, ww, 28.0, 14.0, st_inner);
         ui.border(wx, tab_y - 2.0, ww, 28.0, 14.0, st_border);
         let tab_labels = if is_joystick {
-            ["1. Stick & Style", "2. Analog Base", "3. Zone & Visibility"]
+            [
+                &tr(
+                    "starling.launcher.controls.props.tab.stick_style",
+                    "1. Stick & Style",
+                ),
+                &tr(
+                    "starling.launcher.controls.props.tab.analog_base",
+                    "2. Analog Base",
+                ),
+                &tr(
+                    "starling.launcher.controls.props.tab.zone_visibility",
+                    "3. Zone & Visibility",
+                ),
+            ]
         } else {
             [
-                "1. Style & Colors",
-                "2. Shape & Stroke",
-                "3. Events & Behavior",
+                &tr(
+                    "starling.launcher.controls.props.tab.style_colors",
+                    "1. Style & Colors",
+                ),
+                &tr(
+                    "starling.launcher.controls.props.tab.shape_stroke",
+                    "2. Shape & Stroke",
+                ),
+                &tr(
+                    "starling.launcher.controls.props.tab.events_behavior",
+                    "3. Events & Behavior",
+                ),
             ]
         };
         for (ti, t_lbl) in tab_labels.into_iter().enumerate() {
@@ -5233,7 +5972,10 @@ pub fn draw_hud_editor(
                         wx + 12.0,
                         body_y + 3.0,
                         st_text,
-                        "STICK KNOB DIMENSIONS & STROKE",
+                        &tr(
+                            "starling.launcher.controls.props.section.stick_knob",
+                            "STICK KNOB DIMENSIONS & STROKE",
+                        ),
                     );
                     let st_pill_w = 216.0f32.min(ww * 0.46);
                     let st_pill_r = [wx + ww - st_pill_w - 12.0, body_y - 2.0, st_pill_w, 24.0];
@@ -5253,13 +5995,19 @@ pub fn draw_hud_editor(
                         12.0,
                         st_cyan,
                     );
-                    let st_lbl = if tc.settings.control_style == ControlStyle::GoyControl
+                    let st_lbl = &(if tc.settings.control_style == ControlStyle::GoyControl
                         || p_move.use_goy_style
                     {
-                        "● Style: Custom GoyControl Stick ⌄"
+                        tr(
+                            "starling.launcher.controls.props.stick_style_custom",
+                            "● Style: Custom GoyControl Stick ⌄",
+                        )
                     } else {
-                        "● Style: Default MCPE Stick ⌄"
-                    };
+                        tr(
+                            "starling.launcher.controls.props.stick_style_default",
+                            "● Style: Default MCPE Stick ⌄",
+                        )
+                    });
                     ui.centered_fit(Face::SemiBold, 8.8, st_pill_r, st_cyan, st_lbl);
 
                     // 3 Studio Slider Cards + Right Live Component Preview Box with Corner Brackets
@@ -5267,15 +6015,27 @@ pub fn draw_hud_editor(
                     let card_h = 74.0;
                     for (i, (txt, frac)) in [
                         (
-                            format!("Stick Size|{:.0}%", js.stick_size * 100.0),
+                            trf(
+                                "starling.launcher.controls.props.stick_size",
+                                "Stick Size|%s%%",
+                                &[&format!("{:.0}", js.stick_size * 100.0)],
+                            ),
                             (js.stick_size - 0.20) / 0.65,
                         ),
                         (
-                            format!("Stick Alpha|{:.0}%", js.stick_opacity * 100.0),
+                            trf(
+                                "starling.launcher.controls.props.stick_alpha",
+                                "Stick Alpha|%s%%",
+                                &[&format!("{:.0}", js.stick_opacity * 100.0)],
+                            ),
                             js.stick_opacity,
                         ),
                         (
-                            format!("Stick Stroke|{:.1}dp", js.stick_stroke),
+                            trf(
+                                "starling.launcher.controls.props.stick_stroke",
+                                "Stick Stroke|%sdp",
+                                &[&format!("{:.1}", js.stick_stroke)],
+                            ),
                             js.stick_stroke / 8.0,
                         ),
                     ]
@@ -5336,7 +6096,7 @@ pub fn draw_hud_editor(
                         js.stick_stroke_color,
                     );
 
-                    // Bottom Swatch Card ("STICK COLOR" + Circular Swatches + Right Cycle Stroke Button)
+                    // Bottom Swatch Card (&tr("starling.launcher.controls.props.stick_color", "STICK COLOR") + Circular Swatches + Right Cycle Stroke Button)
                     let sw_y = cards_y + card_h + 8.0;
                     let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
                     ui.rounded(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_card);
@@ -5347,7 +6107,10 @@ pub fn draw_hud_editor(
                         wx + 22.0,
                         sw_y + 6.0,
                         st_muted,
-                        "STICK COLOR",
+                        &tr(
+                            "starling.launcher.controls.props.stick_color",
+                            "STICK COLOR",
+                        ),
                     );
                     let sw_d = 20.0;
                     let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
@@ -5387,7 +6150,10 @@ pub fn draw_hud_editor(
                         8.8,
                         act_r,
                         st_text,
-                        "● Cycle Stick Stroke Col",
+                        &tr(
+                            "starling.launcher.controls.props.cycle_stick_stroke",
+                            "● Cycle Stick Stroke Col",
+                        ),
                     );
                 }
                 1 => {
@@ -5398,7 +6164,10 @@ pub fn draw_hud_editor(
                         wx + 12.0,
                         body_y + 3.0,
                         st_text,
-                        "ANALOG BASE RING GEOMETRY & INPUT MODE",
+                        &tr(
+                            "starling.launcher.controls.props.section.base_ring",
+                            "ANALOG BASE RING GEOMETRY & INPUT MODE",
+                        ),
                     );
                     let mode_pill_w = 186.0f32.min(ww * 0.42);
                     let mode_pill_r = [
@@ -5423,26 +6192,44 @@ pub fn draw_hud_editor(
                         12.0,
                         st_cyan,
                     );
-                    let mode_txt = if tc.settings.mode == crate::android_controls::Mode::Dpad {
-                        "● Mode: D-Pad ⌄"
+                    let mode_txt = &(if tc.settings.mode == crate::android_controls::Mode::Dpad {
+                        tr(
+                            "starling.launcher.controls.props.mode_dpad",
+                            "● Mode: D-Pad ⌄",
+                        )
                     } else {
-                        "● Mode: Analog Stick ⌄"
-                    };
+                        tr(
+                            "starling.launcher.controls.props.mode_analog",
+                            "● Mode: Analog Stick ⌄",
+                        )
+                    });
                     ui.centered_fit(Face::SemiBold, 8.8, mode_pill_r, st_cyan, mode_txt);
 
                     let cards_y = body_y + 28.0;
                     let card_h = 74.0;
                     for (i, (txt, frac)) in [
                         (
-                            format!("Base Alpha|{:.0}%", js.base_opacity * 100.0),
+                            trf(
+                                "starling.launcher.controls.props.base_alpha",
+                                "Base Alpha|%s%%",
+                                &[&format!("{:.0}", js.base_opacity * 100.0)],
+                            ),
                             js.base_opacity,
                         ),
                         (
-                            format!("Base Stroke|{:.1}dp", js.base_stroke),
+                            trf(
+                                "starling.launcher.controls.props.base_stroke",
+                                "Base Stroke|%sdp",
+                                &[&format!("{:.1}", js.base_stroke)],
+                            ),
                             js.base_stroke / 8.0,
                         ),
                         (
-                            format!("Base Round|{:.0}", js.base_roundness),
+                            trf(
+                                "starling.launcher.controls.props.base_round",
+                                "Base Round|%s",
+                                &[&format!("{:.0}", js.base_roundness)],
+                            ),
                             js.base_roundness / 50.0,
                         ),
                     ]
@@ -5499,7 +6286,7 @@ pub fn draw_hud_editor(
                         wx + 22.0,
                         sw_y + 6.0,
                         st_muted,
-                        "BASE COLOR",
+                        &tr("starling.launcher.controls.props.base_color", "BASE COLOR"),
                     );
                     let sw_d = 20.0;
                     let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
@@ -5539,7 +6326,10 @@ pub fn draw_hud_editor(
                         8.8,
                         act_r,
                         st_text,
-                        "● Cycle Base Stroke Col",
+                        &tr(
+                            "starling.launcher.controls.props.cycle_base_stroke",
+                            "● Cycle Base Stroke Col",
+                        ),
                     );
                 }
                 _ => {
@@ -5550,11 +6340,18 @@ pub fn draw_hud_editor(
                         wx + 12.0,
                         body_y + 3.0,
                         st_text,
-                        "ACTIVE TOUCH ZONE & VISIBILITY RULES",
+                        &tr(
+                            "starling.launcher.controls.props.section.zone_visibility",
+                            "ACTIVE TOUCH ZONE & VISIBILITY RULES",
+                        ),
                     );
                     let area_y = body_y + 26.0;
                     let hw = (ww - 24.0 - 8.0) * 0.5;
-                    let area_txt = format!("Active Zone: {}", js.move_area.label());
+                    let area_txt = trf(
+                        "starling.launcher.controls.props.active_zone",
+                        "Active Zone: %s",
+                        &[&js.move_area.label()],
+                    );
                     ui.rounded(wx + 12.0, area_y, hw, 38.0, 11.0, st_card);
                     ui.border(wx + 12.0, area_y, hw, 38.0, 11.0, st_cyan);
                     ui.centered_fit(
@@ -5564,7 +6361,11 @@ pub fn draw_hud_editor(
                         st_text,
                         &area_txt,
                     );
-                    let sz_txt = format!("Joystick Footprint|{:.0}%", p_move.size * 100.0);
+                    let sz_txt = trf(
+                        "starling.launcher.controls.props.joystick_footprint",
+                        "Joystick Footprint|%s%%",
+                        &[&format!("{:.0}", p_move.size * 100.0)],
+                    );
                     let sz_x = wx + 12.0 + hw + 8.0;
                     draw_m3_stepper_cell(
                         &mut ui,
@@ -5609,7 +6410,10 @@ pub fn draw_hud_editor(
                         y6 + 8.0,
                         18.0,
                         p_move.visible_in_game,
-                        "Visible in Game",
+                        &tr(
+                            "starling.launcher.controls.props.visible_game",
+                            "Visible in Game",
+                        ),
                     );
 
                     let vm_x = wx + 12.0 + third + 4.0;
@@ -5642,7 +6446,10 @@ pub fn draw_hud_editor(
                         y6 + 8.0,
                         18.0,
                         p_move.visible_in_menu,
-                        "Visible in Menu",
+                        &tr(
+                            "starling.launcher.controls.props.visible_menu",
+                            "Visible in Menu",
+                        ),
                     );
 
                     let pv_x = wx + 12.0 + (third + 4.0) * 2.0;
@@ -5653,7 +6460,10 @@ pub fn draw_hud_editor(
                         9.5,
                         [pv_x + 4.0, y6, third - 8.0, 34.0],
                         st_cyan,
-                        "Preset Vis for All",
+                        &tr(
+                            "starling.launcher.controls.props.preset_vis_all",
+                            "Preset Vis for All",
+                        ),
                     );
                 }
             }
@@ -5689,7 +6499,10 @@ pub fn draw_hud_editor(
                         wx + 12.0,
                         body_y + 3.0,
                         st_text,
-                        "BUTTON STYLE, ICON BADGE & OPACITY",
+                        &tr(
+                            "starling.launcher.controls.props.section.button_style",
+                            "BUTTON STYLE, ICON BADGE & OPACITY",
+                        ),
                     );
                     let is_goy =
                         tc.settings.control_style == ControlStyle::GoyControl || p.use_goy_style;
@@ -5711,11 +6524,17 @@ pub fn draw_hud_editor(
                         12.0,
                         st_cyan,
                     );
-                    let st_lbl = if is_goy {
-                        "● Style: Static (GoyControl) ⌄"
+                    let st_lbl = &(if is_goy {
+                        tr(
+                            "starling.launcher.controls.props.style_static",
+                            "● Style: Static (GoyControl) ⌄",
+                        )
                     } else {
-                        "● Style: Default (MCPE) ⌄"
-                    };
+                        tr(
+                            "starling.launcher.controls.props.style_default",
+                            "● Style: Default (MCPE) ⌄",
+                        )
+                    });
                     ui.centered_fit(Face::SemiBold, 8.8, st_pill_r, st_cyan, st_lbl);
 
                     let cards_y = body_y + 28.0;
@@ -5724,7 +6543,11 @@ pub fn draw_hud_editor(
                     draw_m3_stepper_cell(
                         &mut ui,
                         [wx + 12.0, cards_y, cw3, card_h],
-                        &format!("Opacity|{:.0}%", p.opacity * 100.0),
+                        &trf(
+                            "starling.launcher.controls.props.opacity",
+                            "Opacity|%s%%",
+                            &[&format!("{:.0}", p.opacity * 100.0)],
+                        ),
                         p.opacity,
                         st_cyan,
                         st_cyan_soft,
@@ -5735,8 +6558,8 @@ pub fn draw_hud_editor(
                     draw_m3_selector_cell(
                         &mut ui,
                         [wx + 12.0 + (cw3 + 8.0), cards_y, cw3, card_h],
-                        "Icon Badge",
-                        icon_lbl,
+                        &tr("starling.launcher.controls.props.icon_badge", "Icon Badge"),
+                        &icon_lbl,
                         st_cyan,
                         st_cyan_soft,
                         st_card,
@@ -5746,7 +6569,7 @@ pub fn draw_hud_editor(
                     draw_m3_selector_cell(
                         &mut ui,
                         [wx + 12.0 + (cw3 + 8.0) * 2.0, cards_y, cw3, card_h],
-                        "Hint Label",
+                        &tr("starling.launcher.controls.props.hint_label", "Hint Label"),
                         &cur_hint,
                         st_cyan,
                         st_cyan_soft,
@@ -5794,7 +6617,7 @@ pub fn draw_hud_editor(
                         st_text,
                     );
 
-                    // Bottom Swatch Card ("BUTTON COLOR" + Circular Swatches + onClick/onToggle Cycle Pills)
+                    // Bottom Swatch Card (&tr("starling.launcher.controls.props.button_color", "BUTTON COLOR") + Circular Swatches + onClick/onToggle Cycle Pills)
                     let sw_y = cards_y + card_h + 8.0;
                     let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
                     ui.rounded(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_card);
@@ -5805,7 +6628,10 @@ pub fn draw_hud_editor(
                         wx + 22.0,
                         sw_y + 6.0,
                         st_muted,
-                        "BUTTON COLOR",
+                        &tr(
+                            "starling.launcher.controls.props.button_color",
+                            "BUTTON COLOR",
+                        ),
                     );
                     let sw_d = 20.0;
                     let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
@@ -5845,7 +6671,16 @@ pub fn draw_hud_editor(
                         1.3,
                         p.on_click_stroke_color,
                     );
-                    ui.centered_fit(Face::SemiBold, 8.2, clk_r, st_text, "onClick Col (Cycle)");
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        8.2,
+                        clk_r,
+                        st_text,
+                        &tr(
+                            "starling.launcher.controls.props.onclick_color",
+                            "onClick Col (Cycle)",
+                        ),
+                    );
                     ui.rounded(
                         tog_r[0],
                         tog_r[1],
@@ -5863,7 +6698,16 @@ pub fn draw_hud_editor(
                         1.3,
                         p.on_toggle_stroke_color,
                     );
-                    ui.centered_fit(Face::SemiBold, 8.2, tog_r, st_text, "onToggle Col (Cycle)");
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        8.2,
+                        tog_r,
+                        st_text,
+                        &tr(
+                            "starling.launcher.controls.props.ontoggle_color",
+                            "onToggle Col (Cycle)",
+                        ),
+                    );
                 }
                 1 => {
                     // Button Tab 1: Shape, Stroke, Roundness & Aspect Ratios + Live Preview + Stroke Color Swatches
@@ -5873,7 +6717,10 @@ pub fn draw_hud_editor(
                         wx + 12.0,
                         body_y + 3.0,
                         st_text,
-                        "SHAPE GEOMETRY, STROKE & ASPECT RATIO",
+                        &tr(
+                            "starling.launcher.controls.props.section.shape_geometry",
+                            "SHAPE GEOMETRY, STROKE & ASPECT RATIO",
+                        ),
                     );
                     let sh_pill_w = 192.0f32.min(ww * 0.44);
                     let sh_pill_r = [wx + ww - sh_pill_w - 12.0, body_y - 2.0, sh_pill_w, 24.0];
@@ -5898,19 +6745,38 @@ pub fn draw_hud_editor(
                         8.8,
                         sh_pill_r,
                         st_cyan,
-                        &format!("● Shape: {} ⌄", shape_name(p.shape)),
+                        &trf(
+                            "starling.launcher.controls.props.shape",
+                            "● Shape: %s ⌄",
+                            &[&shape_name(p.shape)],
+                        ),
                     );
 
                     let cards_y = body_y + 28.0;
                     let card_h = 35.0;
                     for (i, (txt, frac)) in [
                         (
-                            format!("Stroke|{:.1}dp", p.stroke_size),
+                            trf(
+                                "starling.launcher.controls.props.stroke",
+                                "Stroke|%sdp",
+                                &[&format!("{:.1}", p.stroke_size)],
+                            ),
                             p.stroke_size / 8.0,
                         ),
-                        (format!("Roundness|{:.0}", p.roundness), p.roundness / 50.0),
                         (
-                            format!("Shadow|{:.1}dp", p.shadow_size),
+                            trf(
+                                "starling.launcher.controls.props.roundness",
+                                "Roundness|%s",
+                                &[&format!("{:.0}", p.roundness)],
+                            ),
+                            p.roundness / 50.0,
+                        ),
+                        (
+                            trf(
+                                "starling.launcher.controls.props.shadow",
+                                "Shadow|%sdp",
+                                &[&format!("{:.1}", p.shadow_size)],
+                            ),
                             p.shadow_size / 12.0,
                         ),
                     ]
@@ -5933,15 +6799,27 @@ pub fn draw_hud_editor(
                     let row2_y = cards_y + 39.0;
                     for (i, (txt, frac)) in [
                         (
-                            format!("Scale|{:.0}%", p.size * 100.0),
+                            trf(
+                                "starling.launcher.controls.props.scale",
+                                "Scale|%s%%",
+                                &[&format!("{:.0}", p.size * 100.0)],
+                            ),
                             (p.size - 0.05) / 0.39,
                         ),
                         (
-                            format!("Width|{:.0}%", p.width_ratio * 100.0),
+                            trf(
+                                "starling.launcher.controls.props.width",
+                                "Width|%s%%",
+                                &[&format!("{:.0}", p.width_ratio * 100.0)],
+                            ),
                             (p.width_ratio - 0.50) / 1.50,
                         ),
                         (
-                            format!("Height|{:.0}%", p.height_ratio * 100.0),
+                            trf(
+                                "starling.launcher.controls.props.height",
+                                "Height|%s%%",
+                                &[&format!("{:.0}", p.height_ratio * 100.0)],
+                            ),
                             (p.height_ratio - 0.50) / 1.50,
                         ),
                     ]
@@ -6012,7 +6890,10 @@ pub fn draw_hud_editor(
                         wx + 22.0,
                         sw_y + 6.0,
                         st_muted,
-                        "STROKE COLOR",
+                        &tr(
+                            "starling.launcher.controls.props.stroke_color",
+                            "STROKE COLOR",
+                        ),
                     );
                     let sw_d = 20.0;
                     let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
@@ -6039,7 +6920,16 @@ pub fn draw_hud_editor(
                     ];
                     ui.rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, st_inner);
                     ui.stroke_rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, 1.5, st_cyan);
-                    ui.centered_fit(Face::SemiBold, 8.8, act_r, st_text, "Reset Shape & Scale");
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        8.8,
+                        act_r,
+                        st_text,
+                        &tr(
+                            "starling.launcher.controls.props.reset_shape",
+                            "Reset Shape & Scale",
+                        ),
+                    );
                 }
                 _ => {
                     // Button Tab 2: Events, Behavior Toggles & Visibility Checkboxes
@@ -6052,25 +6942,51 @@ pub fn draw_hud_editor(
                         let is_kb = CustomButton::is_keyboard_binding(cur_tok);
                         let is_ms = CustomButton::is_mouse_binding(cur_tok);
                         let kb_lbl = if is_kb {
-                            format!(
-                                "Active: {}",
-                                crate::android_controls::custom::friendly_token_name(cur_tok)
+                            trf(
+                                "starling.launcher.controls.hub.active",
+                                "Active: %s",
+                                &[&crate::android_controls::custom::friendly_token_name(
+                                    cur_tok,
+                                )],
                             )
                         } else {
-                            "Inactive (Cleared)".to_owned()
+                            tr(
+                                "starling.launcher.controls.props.inactive_cleared",
+                                "Inactive (Cleared)",
+                            )
                         };
                         let ms_lbl = if is_ms {
-                            format!(
-                                "Active: {}",
-                                crate::android_controls::custom::friendly_token_name(cur_tok)
+                            trf(
+                                "starling.launcher.controls.hub.active",
+                                "Active: %s",
+                                &[&crate::android_controls::custom::friendly_token_name(
+                                    cur_tok,
+                                )],
                             )
                         } else {
-                            "Inactive (Cleared)".to_owned()
+                            tr(
+                                "starling.launcher.controls.props.inactive_cleared",
+                                "Inactive (Cleared)",
+                            )
                         };
                         let half_w = (ww - 24.0 - 8.0) * 0.5;
                         for (ci, (title, status, active)) in [
-                            ("KEYBOARD BINDING (EXCLUSIVE)", kb_lbl.as_str(), is_kb),
-                            ("MOUSE / ACTION BINDING (EXCLUSIVE)", ms_lbl.as_str(), is_ms),
+                            (
+                                &tr(
+                                    "starling.launcher.controls.props.keyboard_binding",
+                                    "KEYBOARD BINDING (EXCLUSIVE)",
+                                ),
+                                &kb_lbl,
+                                is_kb,
+                            ),
+                            (
+                                &tr(
+                                    "starling.launcher.controls.props.mouse_binding",
+                                    "MOUSE / ACTION BINDING (EXCLUSIVE)",
+                                ),
+                                &ms_lbl,
+                                is_ms,
+                            ),
                         ]
                         .into_iter()
                         .enumerate()
@@ -6120,17 +7036,33 @@ pub fn draw_hud_editor(
                                             b.event_slot(slot),
                                         )
                                     })
-                                    .unwrap_or_else(|| "Unassigned".into())
+                                    .unwrap_or_else(|| {
+                                        tr(
+                                            "starling.launcher.controls.props.unassigned",
+                                            "Unassigned",
+                                        )
+                                    })
                             } else if let Some(c) = ed.selected {
                                 if slot == 0 {
                                     c.name().to_owned()
                                 } else {
-                                    "Built-in".to_owned()
+                                    tr("starling.launcher.controls.props.built_in", "Built-in")
                                 }
                             } else {
-                                "Unassigned".into()
+                                tr("starling.launcher.controls.props.unassigned", "Unassigned")
                             };
                             let has_binding = tok_name != "Unassigned" && tok_name != "None";
+                            // Display only: the comparison above keeps the English names.
+                            let tok_disp = match tok_name.as_str() {
+                                "Unassigned" => {
+                                    tr("starling.launcher.controls.props.unassigned", "Unassigned")
+                                }
+                                "Built-in" => {
+                                    tr("starling.launcher.controls.props.built_in", "Built-in")
+                                }
+                                "None" => tr("starling.launcher.controls.props.none", "None"),
+                                _ => tok_name.clone(),
+                            };
                             ui.rounded(
                                 ex,
                                 body_y,
@@ -6152,14 +7084,18 @@ pub fn draw_hud_editor(
                                 8.8,
                                 [ex + 4.0, body_y + 4.0, ew - 8.0, 16.0],
                                 if has_binding { st_cyan } else { st_muted },
-                                &format!("EVENT SLOT #{}", slot + 1),
+                                &trf(
+                                    "starling.launcher.controls.props.event_slot",
+                                    "EVENT SLOT #%s",
+                                    &[&(slot + 1)],
+                                ),
                             );
                             ui.centered_fit(
                                 Face::SemiBold,
                                 10.2,
                                 [ex + 4.0, body_y + 20.0, ew - 8.0, 18.0],
                                 st_text,
-                                &tok_name,
+                                &tok_disp,
                             );
                         }
                     }
@@ -6173,39 +7109,54 @@ pub fn draw_hud_editor(
                     };
                     for (i, (lbl, on, danger)) in [
                         (
-                            if p.passthrough {
-                                "Pass-Thru: ON"
+                            (if p.passthrough {
+                                tr(
+                                    "starling.launcher.controls.props.passthrough_on",
+                                    "Pass-Thru: ON",
+                                )
                             } else {
-                                "Pass-Thru: OFF"
-                            },
+                                tr(
+                                    "starling.launcher.controls.props.passthrough_off",
+                                    "Pass-Thru: OFF",
+                                )
+                            }),
                             p.passthrough,
                             false,
                         ),
                         (
-                            if p.toggleable {
-                                "Mode: Toggle"
+                            (if p.toggleable {
+                                tr(
+                                    "starling.launcher.controls.props.mode_toggle",
+                                    "Mode: Toggle",
+                                )
                             } else {
-                                "Mode: Hold"
-                            },
+                                tr("starling.launcher.controls.props.mode_hold", "Mode: Hold")
+                            }),
                             p.toggleable,
                             false,
                         ),
                         (
-                            if p.swipeable {
-                                "Swipe: ON"
+                            (if p.swipeable {
+                                tr("starling.launcher.controls.props.swipe_on", "Swipe: ON")
                             } else {
-                                "Swipe: OFF"
-                            },
+                                tr("starling.launcher.controls.props.swipe_off", "Swipe: OFF")
+                            }),
                             p.swipeable,
                             false,
                         ),
                         (
                             if ed.selected_custom.is_some() {
-                                "Delete Button"
+                                tr(
+                                    "starling.launcher.controls.props.delete_button",
+                                    "Delete Button",
+                                )
                             } else if is_vis {
-                                "Visible: YES"
+                                tr(
+                                    "starling.launcher.controls.props.visible_yes",
+                                    "Visible: YES",
+                                )
                             } else {
-                                "Visible: NO"
+                                tr("starling.launcher.controls.props.visible_no", "Visible: NO")
                             },
                             is_vis,
                             ed.selected_custom.is_some(),
@@ -6254,7 +7205,7 @@ pub fn draw_hud_editor(
                             } else {
                                 st_text
                             },
-                            lbl,
+                            &lbl,
                         );
                     }
 
@@ -6289,7 +7240,10 @@ pub fn draw_hud_editor(
                         vy + 5.0,
                         18.0,
                         p.visible_in_game,
-                        "Visible in Game",
+                        &tr(
+                            "starling.launcher.controls.props.visible_game",
+                            "Visible in Game",
+                        ),
                     );
 
                     let vm_x = wx + 12.0 + third + 4.0;
@@ -6322,7 +7276,10 @@ pub fn draw_hud_editor(
                         vy + 5.0,
                         18.0,
                         p.visible_in_menu,
-                        "Visible in Menu",
+                        &tr(
+                            "starling.launcher.controls.props.visible_menu",
+                            "Visible in Menu",
+                        ),
                     );
 
                     let pv_x = wx + 12.0 + (third + 4.0) * 2.0;
@@ -6333,7 +7290,10 @@ pub fn draw_hud_editor(
                         9.2,
                         [pv_x + 4.0, vy, third - 8.0, 28.0],
                         st_cyan,
-                        "Preset Vis for All",
+                        &tr(
+                            "starling.launcher.controls.props.preset_vis_all",
+                            "Preset Vis for All",
+                        ),
                     );
                 }
             }
@@ -6358,10 +7318,10 @@ pub fn draw_hud_editor(
             dx + 14.0,
             dy + 10.0,
             text_c,
-            &format!(
-                "Save {} Layout — {}",
-                tc.settings.control_style.label(),
-                tc.settings.preset_name
+            &trf(
+                "starling.launcher.controls.save.title",
+                "Save %s Layout — %s",
+                &[&tc.settings.control_style.label(), &tc.settings.preset_name],
             ),
         );
 
@@ -6382,7 +7342,16 @@ pub fn draw_hud_editor(
             7.0,
             danger_c,
         );
-        ui.centered_fit(Face::SemiBold, 9.5, discard_r, danger_c, "Discard & Exit");
+        ui.centered_fit(
+            Face::SemiBold,
+            9.5,
+            discard_r,
+            danger_c,
+            &tr(
+                "starling.launcher.controls.save.discard_exit",
+                "Discard & Exit",
+            ),
+        );
 
         let cancel_r = [dx + dw - 76.0, dy + 8.0, 62.0, 24.0];
         ui.rounded(
@@ -6401,7 +7370,13 @@ pub fn draw_hud_editor(
             7.0,
             border_c,
         );
-        ui.centered_fit(Face::SemiBold, 9.5, cancel_r, text_c, "Cancel");
+        ui.centered_fit(
+            Face::SemiBold,
+            9.5,
+            cancel_r,
+            text_c,
+            &tr("starling.launcher.controls.picker.cancel", "Cancel"),
+        );
 
         // Option A: Replace existing preset (disabled/protected when Default is active)
         let is_def = tc.settings.is_default_preset();
@@ -6432,19 +7407,31 @@ pub fn draw_hud_editor(
             opt_a_r[0] + 10.0,
             opt_a_r[1] + 6.0,
             if is_def { muted_c } else { text_c },
-            if is_def {
-                "Option A: Replace existing preset (Protected)"
+            &(if is_def {
+                tr(
+                    "starling.launcher.controls.save.option_a_protected",
+                    "Option A: Replace existing preset (Protected)",
+                )
             } else {
-                "Option A: Replace existing preset"
-            },
+                tr(
+                    "starling.launcher.controls.save.option_a",
+                    "Option A: Replace existing preset",
+                )
+            }),
         );
         let opt_a_sub = if is_def {
-            "Default layout cannot be overwritten. Please create a new preset below.".to_owned()
+            tr(
+                "starling.launcher.controls.save.default_protected",
+                "Default layout cannot be overwritten. Please create a new preset below.",
+            )
         } else {
-            format!(
-                "Update '{}' in controls/{}/",
-                tc.settings.preset_name,
-                tc.settings.control_style.storage_subdir()
+            trf(
+                "starling.launcher.controls.save.update_in",
+                "Update '%1$s' in controls/%2$s/",
+                &[
+                    &tc.settings.preset_name,
+                    &tc.settings.control_style.storage_subdir(),
+                ],
             )
         };
         ui.text(
@@ -6469,11 +7456,11 @@ pub fn draw_hud_editor(
             9.5,
             rep_btn_r,
             if is_def { muted_c } else { accent_fg },
-            if is_def {
-                "Protected"
+            &(if is_def {
+                tr("starling.launcher.controls.save.protected", "Protected")
             } else {
-                "Replace & Save"
-            },
+                tr("starling.launcher.controls.save.replace", "Replace & Save")
+            }),
         );
 
         // Option B: Create a new preset as...
@@ -6483,7 +7470,10 @@ pub fn draw_hud_editor(
             dx + 14.0,
             dy + 86.0,
             accent,
-            "OPTION B: CREATE A NEW PRESET AS...",
+            &tr(
+                "starling.launcher.controls.save.option_b",
+                "OPTION B: CREATE A NEW PRESET AS...",
+            ),
         );
         let iy = dy + 100.0;
         let nw = (dw - 28.0 - 8.0) * 0.44;
@@ -6496,9 +7486,15 @@ pub fn draw_hud_editor(
             name_box[1],
             name_box[2],
             name_box[3],
-            "NEW PRESET NAME",
+            &tr(
+                "starling.launcher.controls.save.new_name_label",
+                "NEW PRESET NAME",
+            ),
             ed.save_name_input.as_str(),
-            "Tap to type",
+            &tr(
+                "starling.launcher.controls.preset.tap_to_type",
+                "Tap to type",
+            ),
             name_focus,
         );
         ui.text_field(
@@ -6506,16 +7502,25 @@ pub fn draw_hud_editor(
             desc_box[1],
             desc_box[2],
             desc_box[3],
-            "DESCRIPTION",
+            &tr(
+                "starling.launcher.controls.preset.description_label",
+                "DESCRIPTION",
+            ),
             ed.save_desc_input.as_str(),
-            "Tap to type",
+            &tr(
+                "starling.launcher.controls.preset.tap_to_type",
+                "Tap to type",
+            ),
             !name_focus,
         );
         ui.hint_line(
             dx + 14.0,
             iy + 56.0,
             dw - 28.0,
-            "Tap Name or Desc to type; press Enter, then tap Create New Preset.",
+            &tr(
+                "starling.launcher.controls.save.hint",
+                "Tap Name or Desc to type; press Enter, then tap Create New Preset.",
+            ),
             muted_c,
         );
 
@@ -6533,7 +7538,10 @@ pub fn draw_hud_editor(
             10.5,
             create_btn_r,
             accent_fg,
-            "Create New Preset & Save",
+            &tr(
+                "starling.launcher.controls.save.create_new",
+                "Create New Preset & Save",
+            ),
         );
 
         ui.finish();
@@ -6567,10 +7575,10 @@ pub fn draw_hud_editor(
             dx + 44.0,
             dy + 13.0,
             text_c,
-            &format!(
-                "{} Editor — Preset: {}",
-                tc.settings.control_style.label(),
-                tc.settings.preset_name
+            &trf(
+                "starling.launcher.controls.menu.title",
+                "%s Editor — Preset: %s",
+                &[&tc.settings.control_style.label(), &tc.settings.preset_name],
             ),
         );
 
@@ -6591,7 +7599,13 @@ pub fn draw_hud_editor(
             8.0,
             border_c,
         );
-        ui.centered_fit(Face::SemiBold, 10.5, resume_r, accent, "Resume");
+        ui.centered_fit(
+            Face::SemiBold,
+            10.5,
+            resume_r,
+            accent,
+            &tr("starling.launcher.controls.menu.resume", "Resume"),
+        );
 
         // Row 1: Save Workflow & Reset to Default for Active System
         ui.text(
@@ -6600,17 +7614,32 @@ pub fn draw_hud_editor(
             dx + 14.0,
             dy + 42.0,
             accent,
-            &format!(
-                "1. {} PRESET ACTIONS (STORAGE: controls/{}/)",
-                tc.settings.control_style.section_title().to_uppercase(),
-                tc.settings.control_style.storage_subdir()
+            &trf(
+                "starling.launcher.controls.menu.preset_actions",
+                "1. %s PRESET ACTIONS (STORAGE: controls/%s/)",
+                &[
+                    &tc.settings.control_style.section_title().to_uppercase(),
+                    &tc.settings.control_style.storage_subdir(),
+                ],
             ),
         );
         let ey = dy + 56.0;
         let ew = (dw - 28.0 - 8.0) * 0.5;
         for (i, (title, primary)) in [
-            ("Save Preset (Replace / Save As...)", true),
-            ("Reset Canvas to Default Layout", false),
+            (
+                &tr(
+                    "starling.launcher.controls.menu.save_preset",
+                    "Save Preset (Replace / Save As...)",
+                ),
+                true,
+            ),
+            (
+                &tr(
+                    "starling.launcher.controls.menu.reset_canvas",
+                    "Reset Canvas to Default Layout",
+                ),
+                false,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -6641,9 +7670,10 @@ pub fn draw_hud_editor(
             dx + 14.0,
             ey + 36.0,
             accent,
-            &format!(
-                "2. LOAD {} PRESET",
-                tc.settings.control_style.label().to_uppercase()
+            &trf(
+                "starling.launcher.controls.menu.load_preset",
+                "2. LOAD %s PRESET",
+                &[&tc.settings.control_style.label().to_uppercase()],
             ),
         );
         let py = ey + 50.0;
@@ -6688,38 +7718,72 @@ pub fn draw_hud_editor(
             dx + 14.0,
             py + 36.0,
             accent,
-            "3. MOVEMENT, JOYSTICK AREA & GRID SNAP",
+            &tr(
+                "starling.launcher.controls.menu.movement_section",
+                "3. MOVEMENT, JOYSTICK AREA & GRID SNAP",
+            ),
         );
         let gy = py + 50.0;
         let gw = (dw - 28.0 - 12.0) / 4.0;
         let move_lbl = match tc.settings.mode {
-            crate::android_controls::Mode::Dpad => "Move: D-Pad",
-            crate::android_controls::Mode::Crosshair => "Move: Joystick",
-            crate::android_controls::Mode::Tap => "Move: Tap Stick",
+            crate::android_controls::Mode::Dpad => {
+                &tr("starling.launcher.controls.menu.move_dpad", "Move: D-Pad")
+            }
+            crate::android_controls::Mode::Crosshair => &tr(
+                "starling.launcher.controls.menu.move_joystick",
+                "Move: Joystick",
+            ),
+            crate::android_controls::Mode::Tap => &tr(
+                "starling.launcher.controls.menu.move_tap_stick",
+                "Move: Tap Stick",
+            ),
         };
         let area_lbl = match tc.settings.joystick_style.move_area {
-            JoystickMoveArea::MidBottomLeft => "Area: Mid-Left",
-            JoystickMoveArea::RightSideAnywhere => "Area: Right Side",
-            JoystickMoveArea::AbsoluteFixed => "Area: Fixed",
-            JoystickMoveArea::FollowFinger => "Area: Follow",
+            JoystickMoveArea::MidBottomLeft => &tr(
+                "starling.launcher.controls.menu.area_mid_left",
+                "Area: Mid-Left",
+            ),
+            JoystickMoveArea::RightSideAnywhere => &tr(
+                "starling.launcher.controls.menu.area_right",
+                "Area: Right Side",
+            ),
+            JoystickMoveArea::AbsoluteFixed => {
+                &tr("starling.launcher.controls.menu.area_fixed", "Area: Fixed")
+            }
+            JoystickMoveArea::FollowFinger => &tr(
+                "starling.launcher.controls.menu.area_follow",
+                "Area: Follow",
+            ),
         };
         for (i, (lbl, on)) in [
             (move_lbl, true),
             (area_lbl, true),
             (
-                if tc.settings.snap_to_grid {
-                    "Grid Snap: ON"
+                &(if tc.settings.snap_to_grid {
+                    tr(
+                        "starling.launcher.controls.menu.grid_snap_on",
+                        "Grid Snap: ON",
+                    )
                 } else {
-                    "Grid Snap: OFF"
-                },
+                    tr(
+                        "starling.launcher.controls.menu.grid_snap_off",
+                        "Grid Snap: OFF",
+                    )
+                }),
                 tc.settings.snap_to_grid,
             ),
             (
-                if ed.show_hidden {
-                    "Hidden: SHOWN"
+                &(if ed.show_hidden {
+                    tr(
+                        "starling.launcher.controls.menu.hidden_shown",
+                        "Hidden: SHOWN",
+                    )
                 } else {
-                    "Hidden: HIDE"
-                },
+                    tr(
+                        "starling.launcher.controls.menu.hidden_hide",
+                        "Hidden: HIDE",
+                    )
+                }),
                 ed.show_hidden,
             ),
         ]
@@ -6915,13 +7979,16 @@ pub fn touch_hud_editor(
                                             }
                                             ed.picker_step = PickerStep::None;
                                             ed.status_msg = Some(if is_mcpe {
-                                                format!(
-                                                    "Bound key '{lbl}' (exclusive — mouse binding cleared)."
+                                                trf(
+                                                    "starling.launcher.controls.status.bound_key",
+                                                    "Bound key '%s' (exclusive — mouse binding cleared).",
+                                                    &[&lbl],
                                                 )
                                             } else {
-                                                format!(
-                                                    "Assigned key '{lbl}' to Event Slot #{}.",
-                                                    event_slot + 1
+                                                trf(
+                                                    "starling.launcher.controls.status.assigned_key",
+                                                    "Assigned key '%s' to Event Slot #%s.",
+                                                    &[&lbl, &(event_slot + 1)],
                                                 )
                                             });
                                             tc.clicked = true;
@@ -7099,10 +8166,10 @@ pub fn touch_hud_editor(
             let is_def = tc.settings.is_default_preset();
             if inside([dx + 14.0, dy + 38.0, dw - 28.0, 44.0]) {
                 if is_def {
-                    ed.status_msg = Some(
-                        "Default preset is protected and cannot be replaced. Create a new preset below."
-                            .into(),
-                    );
+                    ed.status_msg = Some(tr(
+                        "starling.launcher.controls.status.default_protected",
+                        "Default preset is protected and cannot be replaced. Create a new preset below.",
+                    ));
                     tc.clicked = true;
                     return false;
                 }
@@ -7173,8 +8240,10 @@ pub fn touch_hud_editor(
                     }
                     if inside([dx + 16.0, dy + 138.0, dw - 32.0, 34.0]) {
                         ed.keyboard_request = true;
-                        ed.status_msg =
-                            Some("Press any key on your keyboard to bind it to this slot.".into());
+                        ed.status_msg = Some(tr(
+                            "starling.launcher.controls.status.press_key",
+                            "Press any key on your keyboard to bind it to this slot.",
+                        ));
                         tc.clicked = true;
                         return false;
                     }
@@ -7254,7 +8323,7 @@ pub fn touch_hud_editor(
                     let gh = dh - 50.0;
                     let cw = (gw - (cols as f32 - 1.0) * 6.0) / cols as f32;
                     let ch = ((gh - (rows as f32 - 1.0) * 4.0) / rows as f32).clamp(21.0, 32.0);
-                    for (i, (lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
+                    for (i, (key, lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
                         let col = i % cols;
                         let row = i / cols;
                         let cx = gx + col as f32 * (cw + 6.0);
@@ -7282,9 +8351,17 @@ pub fn touch_hud_editor(
                             }
                             ed.picker_step = PickerStep::None;
                             ed.status_msg = Some(if is_mcpe {
-                                format!("Bound '{lbl}' (exclusive — keyboard binding cleared).")
+                                trf(
+                                    "starling.launcher.controls.status.bound",
+                                    "Bound '%s' (exclusive — keyboard binding cleared).",
+                                    &[&tr(key, lbl)],
+                                )
                             } else {
-                                format!("Assigned '{lbl}' to Event Slot #{}.", event_slot + 1)
+                                trf(
+                                    "starling.launcher.controls.status.assigned",
+                                    "Assigned '%s' to Event Slot #%s.",
+                                    &[&tr(key, lbl), &(event_slot + 1)],
+                                )
                             });
                             tc.clicked = true;
                             return false;
@@ -7325,7 +8402,10 @@ pub fn touch_hud_editor(
                     let slot = tc.settings.slot(c);
                     tc.settings.layouts[mode_idx][slot].center[0] = 0.5;
                 }
-                ed.status_msg = Some("Centered component horizontally (X = 50%).".into());
+                ed.status_msg = Some(tr(
+                    "starling.launcher.controls.status.centered",
+                    "Centered component horizontally (X = 50%).",
+                ));
                 let _ = tc.settings.save();
                 tc.clicked = true;
                 return false;
@@ -7561,8 +8641,10 @@ pub fn touch_hud_editor(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.apply_visibility_preset_all();
                             let _ = tc.settings.save();
-                            ed.status_msg =
-                                Some("Applied preset visibility to all controls.".into());
+                            ed.status_msg = Some(tr(
+                                "starling.launcher.controls.status.applied_visibility",
+                                "Applied preset visibility to all controls.",
+                            ));
                             tc.clicked = true;
                             return false;
                         }
@@ -7636,7 +8718,10 @@ pub fn touch_hud_editor(
                                         }
                                         ed.editing_label = true;
                                         ed.keyboard_request = true;
-                                        ed.status_msg = Some("Type the label, then press Enter. Empty = default name.".into());
+                                        ed.status_msg = Some(tr(
+                                            "starling.launcher.controls.status.type_label",
+                                            "Type the label, then press Enter. Empty = default name.",
+                                        ));
                                     }
                                 }
                             }
@@ -7906,7 +8991,10 @@ pub fn touch_hud_editor(
                         push_undo_snapshot(&mut ed, &tc.settings);
                         tc.settings.apply_visibility_preset_all();
                         let _ = tc.settings.save();
-                        ed.status_msg = Some("Applied preset visibility to all controls.".into());
+                        ed.status_msg = Some(tr(
+                            "starling.launcher.controls.status.applied_visibility",
+                            "Applied preset visibility to all controls.",
+                        ));
                         tc.clicked = true;
                         return false;
                     }
@@ -7962,9 +9050,10 @@ pub fn touch_hud_editor(
                 tc.settings.active_mcpe_preset = active_mcpe;
                 tc.settings.active_goy_preset = active_goy;
                 clamp_editor_custom_selection(&mut ed, &tc.settings);
-                ed.status_msg = Some(format!(
-                    "Reset editor canvas to {} Default layout.",
-                    cur_style.label()
+                ed.status_msg = Some(trf(
+                    "starling.launcher.controls.status.reset_canvas",
+                    "Reset editor canvas to %s Default layout.",
+                    &[&cur_style.label()],
                 ));
                 tc.clicked = true;
                 return false;
@@ -7989,7 +9078,11 @@ pub fn touch_hud_editor(
                     clamp_editor_custom_selection(&mut ed, &tc.settings);
                     ed.save_name_input = tc.settings.preset_name.clone();
                     ed.save_desc_input = tc.settings.preset_description.clone();
-                    ed.status_msg = Some(format!("Loaded preset '{}'.", meta.name));
+                    ed.status_msg = Some(trf(
+                        "starling.launcher.controls.status.loaded_preset",
+                        "Loaded preset '%s'.",
+                        &[&meta.name],
+                    ));
                     tc.clicked = true;
                     return false;
                 }
@@ -8053,7 +9146,10 @@ pub fn touch_hud_editor(
                                 tc.settings = prev;
                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
                                 let _ = tc.settings.save();
-                                ed.status_msg = Some("Undid last change.".into());
+                                ed.status_msg = Some(tr(
+                                    "starling.launcher.controls.status.undid",
+                                    "Undid last change.",
+                                ));
                             }
                         }
                         1 => {
@@ -8063,7 +9159,10 @@ pub fn touch_hud_editor(
                                 tc.settings = next;
                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
                                 let _ = tc.settings.save();
-                                ed.status_msg = Some("Redid change.".into());
+                                ed.status_msg = Some(tr(
+                                    "starling.launcher.controls.status.redid",
+                                    "Redid change.",
+                                ));
                             }
                         }
                         2 => {

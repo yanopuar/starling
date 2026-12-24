@@ -128,10 +128,10 @@ pub fn check(jar_path: &Path, out: &Path) -> Result<Check, String> {
         crate::pipeline::write_json(&out.join("check.json"), &check)?;
         Ok(check)
     };
-    if carry::old_layout(&names) {
-        check.summary = carry::OLD_LAYOUT.into();
-        return done(check);
-    }
+    // A jar made for 1.20 or older is carried like any other, its data
+    // upgraded on the way; the verdict is capped at Partly below, since
+    // the upgrade is not the whole of what its code did.
+    let old = carry::old_layout(&names);
     let alone = |m: &str| m == info.mod_id || m == "minecraft";
     let pack = carry::Pack {
         loaded: &alone,
@@ -242,6 +242,13 @@ pub fn check(jar_path: &Path, out: &Path) -> Result<Check, String> {
             line.push(')');
         }
         skipped.push(line);
+    }
+    if old {
+        skipped.push(
+            "made for Minecraft 1.20 or older: its data is upgraded as it carries, \
+             which is not everything its code did"
+                .into(),
+        );
     }
     check.skipped = skipped;
     let behaviour = check.code.behaviour();
@@ -393,7 +400,7 @@ displayName = "Ruby"
     }
 
     #[test]
-    fn code_only_and_old_layouts_dont_run() {
+    fn code_only_doesnt_run_and_an_old_layout_is_partly() {
         let dir = temp("code");
         let tile = crate::classes::tests_support::class_file("ruby/Mixin", "java/lang/Object");
         let c = check(
@@ -409,19 +416,37 @@ displayName = "Ruby"
         .unwrap();
         assert_eq!(c.verdict, Verdict::No);
         assert!(c.summary.starts_with("Nothing to port"), "{}", c.summary);
+        // A 1.20 jar is carried and its data upgraded, capped at Partly.
         let c = check(
             &jar(
                 &dir,
                 &[
                     ("META-INF/mods.toml", TOML),
-                    ("data/ruby/recipes/ruby.json", b"{}"),
+                    (
+                        "assets/ruby/blockstates/ruby_block.json",
+                        br#"{"variants": {"": {"model": "ruby:block/ruby_block"}}}"#,
+                    ),
+                    ("assets/ruby/models/item/ruby.json", b"{}"),
+                    (
+                        "data/ruby/recipes/ruby.json",
+                        br#"{"type": "minecraft:crafting_shapeless", "ingredients": [{"item": "minecraft:red_dye"}], "result": {"item": "ruby:ruby"}}"#,
+                    ),
                 ],
             ),
             &dir.join("out"),
         )
         .unwrap();
-        assert_eq!(c.verdict, Verdict::No);
-        assert!(c.summary.contains("1.20 or older"));
+        assert_eq!(c.verdict, Verdict::Partly, "{c:?}");
+        assert!(
+            c.skipped.iter().any(|s| s.contains("1.20 or older")),
+            "{:?}",
+            c.skipped
+        );
+        let recipe: serde_json::Value = serde_json::from_slice(
+            &fs::read(dir.join("out/carry/data/ruby/recipe/ruby.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(recipe["result"], serde_json::json!({"id": "ruby:ruby"}));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

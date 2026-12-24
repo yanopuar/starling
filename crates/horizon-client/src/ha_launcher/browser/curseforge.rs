@@ -4,6 +4,7 @@
 //! built (the release workflow passes the repository secret). Files carry SHA-1 and MD5; the
 //! download is checked against the SHA-1.
 use super::{FileRef, GAME, Kind, Project, Query, Source, SourceId, Version, modrinth::encode};
+use crate::ha_launcher::{tr, trf};
 use serde_json::Value;
 
 const API: &str = "https://api.curseforge.com/v1";
@@ -62,13 +63,28 @@ impl CurseForge {
             .set("Accept", "application/json")
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(403, _) => "CurseForge refused the launcher's API key.".into(),
-                ureq::Error::Status(code, _) => format!("CurseForge answered {code}."),
-                ureq::Error::Transport(t) => format!("No connection to CurseForge: {t}"),
+                ureq::Error::Status(403, _) => tr(
+                    "starling.launcher.mods.curseforge.api_key_refused",
+                    "CurseForge refused the launcher's API key.",
+                ),
+                ureq::Error::Status(code, _) => trf(
+                    "starling.launcher.mods.curseforge.answered",
+                    "CurseForge answered %s.",
+                    &[&code],
+                ),
+                ureq::Error::Transport(t) => trf(
+                    "starling.launcher.mods.curseforge.no_connection",
+                    "No connection to CurseForge: %s",
+                    &[&t],
+                ),
             })?;
-        response
-            .into_json()
-            .map_err(|e| format!("CurseForge's answer wasn't readable: {e}"))
+        response.into_json().map_err(|e| {
+            trf(
+                "starling.launcher.mods.curseforge.answer_unreadable",
+                "CurseForge's answer wasn't readable: %s",
+                &[&e],
+            )
+        })
     }
 }
 
@@ -190,9 +206,12 @@ pub(super) fn parse_file(f: &Value) -> Option<Version> {
             .filter(|d| d["relationType"].as_u64() == Some(REQUIRED))
             .filter_map(|d| d["modId"].as_u64().map(|id| id.to_string()))
             .collect(),
-        blocked: url
-            .is_none()
-            .then(|| "Its author allows downloads from CurseForge's own site only.".to_owned()),
+        blocked: url.is_none().then(|| {
+            tr(
+                "starling.launcher.mods.curseforge.author_site_only",
+                "Its author allows downloads from CurseForge's own site only.",
+            )
+        }),
     })
 }
 
@@ -203,7 +222,7 @@ impl Source for CurseForge {
 
     fn search(&self, query: &Query) -> Result<Vec<Project>, String> {
         if query.kind == Kind::Shader {
-            return Err(super::SHADERS_ON_HORIZON.into());
+            return Err(super::shaders_on_horizon());
         }
         let found = self.get(&search_url(query))?;
         Ok(found["data"]
@@ -216,8 +235,13 @@ impl Source for CurseForge {
 
     fn project(&self, id: &str) -> Result<Project, String> {
         let m = self.get(&format!("{API}/mods/{}", encode(id)))?;
-        parse_mod(&m["data"])
-            .ok_or_else(|| format!("CurseForge: {id} is not a pack Horizon loads."))
+        parse_mod(&m["data"]).ok_or_else(|| {
+            trf(
+                "starling.launcher.mods.curseforge.not_a_pack_horizon_loads",
+                "CurseForge: %s is not a pack Horizon loads.",
+                &[&id],
+            )
+        })
     }
 
     fn versions(&self, project: &Project) -> Result<Vec<Version>, String> {

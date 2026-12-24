@@ -1,5 +1,6 @@
 //! Native account panel; authentication is shared with the desktop launcher.
 use super::pages::{Action, button};
+use super::{tr, trf};
 use crate::ha_launcher::account::{self, Account, Accounts, Secrets, SignIn, SignInState};
 use crate::ha_launcher::client::ui_theme::{Face, Icon, Ui, color};
 use crate::ha_launcher::skin_head::AvatarHead as _;
@@ -94,12 +95,28 @@ impl Login {
     pub fn status(&self, offline_name: &str) -> String {
         match (&self.profile, self.signed_in) {
             (Some(name), true) => {
-                format!("Already signed in as {name} · {}", self.provider_name())
+                let provider = self.provider_name();
+                trf(
+                    "starling.launcher.account.already_signed_in_as_provider",
+                    "Already signed in as %s · %s",
+                    &[&name, &provider],
+                )
             }
-            (Some(name), false) => format!("Sign-in required for {name}"),
-            _ if self.pending() => "Signing in...".into(),
-            _ if !offline_name.trim().is_empty() => format!("Offline: {offline_name}"),
-            _ => "Offline / Sign in".into(),
+            (Some(name), false) => trf(
+                "starling.launcher.account.sign_in_required_for",
+                "Sign-in required for %s",
+                &[&name],
+            ),
+            _ if self.pending() => tr("starling.launcher.account.signing_in", "Signing in..."),
+            _ if !offline_name.trim().is_empty() => trf(
+                "starling.launcher.account.offline_name",
+                "Offline: %s",
+                &[&offline_name],
+            ),
+            _ => tr(
+                "starling.launcher.account.offline_or_sign_in",
+                "Offline / Sign in",
+            ),
         }
     }
 
@@ -141,9 +158,10 @@ impl Login {
                     }
                 }))
         {
-            self.message =
-                "Register our Microsoft public client application first, then enter its client ID."
-                    .into();
+            self.message = tr(
+                "starling.launcher.account.register_client_first",
+                "Register our Microsoft public client application first, then enter its client ID.",
+            );
             return;
         }
         self.message.clear();
@@ -158,7 +176,11 @@ impl Login {
             self.state = Some(task.state());
             if let Some(SignInState::Done(result)) = &self.state {
                 self.message = match result {
-                    Ok(a) => format!("Signed in as {}", a.name),
+                    Ok(a) => trf(
+                        "starling.launcher.account.signed_in_as",
+                        "Signed in as %s",
+                        &[&a.name],
+                    ),
                     Err(e) => e.clone(),
                 };
                 self.task = None;
@@ -225,7 +247,10 @@ impl Login {
                 .remove_when_idle(account::store(), &a.key())
                 .and_then(|_| accounts.save())
             {
-                Ok(()) => "Signed out. Offline play is available.".into(),
+                Ok(()) => tr(
+                    "starling.launcher.account.signed_out_offline_available",
+                    "Signed out. Offline play is available.",
+                ),
                 Err(e) => e,
             };
         }
@@ -234,9 +259,15 @@ impl Login {
     pub fn copy_code(&mut self) {
         if let Some(SignInState::Code(code)) = &self.state {
             self.message = if crate::ha_launcher::platform::copy_login_code(&code.user_code) {
-                "Code copied. Paste it on the Microsoft page.".into()
+                tr(
+                    "starling.launcher.account.code_copied",
+                    "Code copied. Paste it on the Microsoft page.",
+                )
             } else {
-                "Could not copy the code. Try again.".into()
+                tr(
+                    "starling.launcher.account.code_copy_failed",
+                    "Could not copy the code. Try again.",
+                )
             };
         }
     }
@@ -296,7 +327,11 @@ impl Login {
         let fitted = ui.fit_text(Face::SemiBold, 14.0, name, (w - avatar - 56.0).max(60.0));
         ui.text(Face::SemiBold, 14.0, tx, y + 7.0, login_text(), &fitted);
         let detail = if current {
-            format!("{detail} · Current")
+            trf(
+                "starling.launcher.account.detail_current",
+                "%s · Current",
+                &[&detail],
+            )
         } else {
             detail.to_owned()
         };
@@ -366,40 +401,87 @@ impl Login {
         ui.rounded(x, y, w, h, 26.0, theme.bg_solid);
         ui.border(x, y, w, h, 26.0, login_border());
 
-        let (title, subtitle): (&str, String) = if self.providers {
-            ("Accounts", "Choose how you want to play".into())
+        let (title, subtitle): (String, String) = if self.providers {
+            (
+                tr("starling.account.title", "Accounts"),
+                tr(
+                    "starling.launcher.account.choose_how_to_play",
+                    "Choose how you want to play",
+                ),
+            )
         } else if self.choosing {
             let line = if let Some(name) = &self.profile {
                 if self.signed_in {
-                    format!("Signed in as {name} with {}", self.provider_name())
+                    let provider = self.provider_name();
+                    trf(
+                        "starling.launcher.account.signed_in_as_with",
+                        "Signed in as %1$s with %2$s",
+                        &[&name, &provider],
+                    )
                 } else {
-                    format!("Sign in required for {name}")
+                    trf(
+                        "starling.launcher.account.sign_in_required_for",
+                        "Sign-in required for %s",
+                        &[&name],
+                    )
                 }
             } else {
-                "Choose an account or play offline".into()
+                tr(
+                    "starling.launcher.account.choose_account_or_offline",
+                    "Choose an account or play offline",
+                )
             };
-            ("Your accounts", line)
+            (
+                tr("starling.launcher.account.your_accounts", "Your accounts"),
+                line,
+            )
         } else if self.ely {
             (
-                "Ely.by account",
-                "Credentials go only to authserver.ely.by".into(),
+                tr("starling.launcher.account.ely_account", "Ely.by account"),
+                tr(
+                    "starling.launcher.account.ely_credentials_note",
+                    "Credentials go only to authserver.ely.by",
+                ),
             )
         } else if self.offline {
             (
-                "Offline profile",
-                "A local name for single-player and LAN".into(),
+                tr(
+                    "starling.launcher.account.offline_profile",
+                    "Offline profile",
+                ),
+                tr(
+                    "starling.launcher.account.offline_profile_note",
+                    "A local name for single-player and LAN",
+                ),
             )
         } else {
             let line = if let Some(name) = &self.profile {
                 if self.signed_in {
-                    format!("Already signed in as {name}")
+                    trf(
+                        "starling.launcher.account.already_signed_in_as",
+                        "Already signed in as %s",
+                        &[&name],
+                    )
                 } else {
-                    format!("Sign in to use {name}")
+                    trf(
+                        "starling.launcher.account.sign_in_to_use",
+                        "Sign in to use %s",
+                        &[&name],
+                    )
                 }
             } else {
-                "Xbox and Minecraft profile".into()
+                tr(
+                    "starling.launcher.account.xbox_minecraft_profile",
+                    "Xbox and Minecraft profile",
+                )
             };
-            ("Microsoft account", line)
+            (
+                tr(
+                    "starling.launcher.account.microsoft_account",
+                    "Microsoft account",
+                ),
+                line,
+            )
         };
         if !self.providers {
             let back = [x + 16.0, y + 16.0, 38.0, 38.0];
@@ -438,7 +520,7 @@ impl Login {
         );
         targets.push((close, Action::CloseLogin));
         let text_x = if self.providers { x + 22.0 } else { x + 64.0 };
-        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), title);
+        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), &title);
         let fitted = ui.fit_text(
             Face::Regular,
             12.5,
@@ -467,21 +549,35 @@ impl Login {
             let ch = ((content_h - 54.0 - gap) * 0.5).clamp(84.0, 96.0);
             for (i, (label, note, action, mark)) in [
                 (
-                    "Microsoft",
-                    "Xbox and Minecraft",
+                    "Microsoft".to_owned(),
+                    tr(
+                        "starling.launcher.account.xbox_and_minecraft",
+                        "Xbox and Minecraft",
+                    ),
                     Action::MicrosoftAccount,
                     "M",
                 ),
-                ("Ely.by", "Alternative auth", Action::ElySignIn, "E"),
                 (
-                    "Offline",
-                    "Play without signing in",
+                    "Ely.by".to_owned(),
+                    tr(
+                        "starling.launcher.account.alternative_auth",
+                        "Alternative auth",
+                    ),
+                    Action::ElySignIn,
+                    "E",
+                ),
+                (
+                    tr("starling.account.offline", "Offline"),
+                    tr(
+                        "starling.launcher.account.play_without_signing_in",
+                        "Play without signing in",
+                    ),
                     Action::OfflineAccount,
                     "O",
                 ),
                 (
-                    "Saved accounts",
-                    "Switch account",
+                    tr("starling.launcher.account.saved_accounts", "Saved accounts"),
+                    tr("starling.launcher.account.switch_account", "Switch account"),
                     Action::SavedAccounts,
                     "S",
                 ),
@@ -508,9 +604,9 @@ impl Login {
                     cx + 14.0,
                     cy + 50.0,
                     login_text(),
-                    label,
+                    &label,
                 );
-                let note = ui.fit_text(Face::Regular, 11.5, note, cw - 28.0);
+                let note = ui.fit_text(Face::Regular, 11.5, &note, cw - 28.0);
                 ui.text(
                     Face::Regular,
                     11.5,
@@ -525,7 +621,7 @@ impl Login {
                 ui,
                 targets,
                 [x + 20.0, footer_y, w - 40.0, 42.0],
-                "Close",
+                &tr("starling.launcher.account.close", "Close"),
                 Action::CloseLogin,
                 false,
             );
@@ -536,16 +632,19 @@ impl Login {
             let row_h = ((footer_y - content_y - 26.0) / 4.0).clamp(36.0, 56.0);
             let offline_current = self.profile.is_none();
             let offline_label = if offline_name.trim().is_empty() {
-                "Offline player"
+                tr("starling.launcher.account.offline_player", "Offline player")
             } else {
-                offline_name
+                offline_name.to_owned()
             };
             self.account_row(
                 ui,
                 targets,
                 [x + 20.0, content_y, w - 40.0, row_h],
-                offline_label,
-                "Offline profile",
+                &offline_label,
+                &tr(
+                    "starling.launcher.account.offline_profile",
+                    "Offline profile",
+                ),
                 offline_current,
                 Action::SelectOffline,
             );
@@ -598,7 +697,7 @@ impl Login {
                 ui,
                 targets,
                 [after, footer_y, add_w, 38.0],
-                "Add account",
+                &tr("starling.launcher.account.add_account", "Add account"),
                 Action::AddAccount,
                 false,
             );
@@ -606,7 +705,7 @@ impl Login {
                 ui,
                 targets,
                 [after + add_w + 8.0, footer_y, rest - add_w - 8.0, 38.0],
-                "Done",
+                &tr("starling.account.done", "Done"),
                 Action::CloseLogin,
                 true,
             );
@@ -617,24 +716,33 @@ impl Login {
             for (i, (name, label, value, secret, placeholder)) in [
                 (
                     "ely_username",
-                    "Username or email",
+                    tr(
+                        "starling.launcher.account.username_or_email",
+                        "Username or email",
+                    ),
                     self.username.as_str(),
                     false,
-                    "Username or email",
+                    tr(
+                        "starling.launcher.account.username_or_email",
+                        "Username or email",
+                    ),
                 ),
                 (
                     "ely_password",
-                    "Password",
+                    tr("starling.account.password", "Password"),
                     self.password.as_str(),
                     true,
-                    "Password",
+                    tr("starling.account.password", "Password"),
                 ),
                 (
                     "ely_otp",
-                    "Two-factor code",
+                    tr(
+                        "starling.launcher.account.two_factor_code",
+                        "Two-factor code",
+                    ),
                     self.otp.as_str(),
                     true,
-                    "Optional",
+                    tr("starling.launcher.account.optional", "Optional"),
                 ),
             ]
             .into_iter()
@@ -652,9 +760,9 @@ impl Login {
                     fy,
                     w - 40.0,
                     field_h,
-                    label,
+                    &label,
                     &display,
-                    placeholder,
+                    &placeholder,
                     focused,
                 );
                 targets.push(([x + 20.0, fy, w - 40.0, field_h], Action::Field(name)));
@@ -664,7 +772,7 @@ impl Login {
                     ui,
                     targets,
                     [x + 20.0, footer_y, w - 40.0, 42.0],
-                    "Done editing",
+                    &tr("starling.launcher.account.done_editing", "Done editing"),
                     Action::FinishNameEdit,
                     true,
                 );
@@ -686,10 +794,13 @@ impl Login {
                 ui,
                 targets,
                 [x + 20.0, footer_y, w - 40.0, 42.0],
-                if self.pending() {
-                    "Signing in..."
+                &if self.pending() {
+                    tr("starling.launcher.account.signing_in", "Signing in...")
                 } else {
-                    "Sign in to Ely.by"
+                    tr(
+                        "starling.launcher.account.sign_in_to_ely",
+                        "Sign in to Ely.by",
+                    )
                 },
                 Action::SubmitEly,
                 true,
@@ -698,7 +809,10 @@ impl Login {
                 ui,
                 targets,
                 [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
-                "Back to accounts",
+                &tr(
+                    "starling.launcher.account.back_to_accounts",
+                    "Back to accounts",
+                ),
                 Action::Account,
                 false,
             );
@@ -712,13 +826,17 @@ impl Login {
                 content_y,
                 w - 40.0,
                 58.0,
-                "Player name",
+                &tr("starling.account.name", "Player name"),
                 offline_name,
-                "Enter a name",
+                &tr("starling.launcher.account.enter_a_name", "Enter a name"),
                 focused,
             );
             targets.push(([x + 20.0, content_y, w - 40.0, 58.0], Action::Field("name")));
-            let count = format!("{}/16 characters", offline_name.chars().count());
+            let count = trf(
+                "starling.launcher.account.name_char_count",
+                "%s/16 characters",
+                &[&offline_name.chars().count()],
+            );
             ui.text(
                 Face::Regular,
                 11.5,
@@ -731,7 +849,10 @@ impl Login {
                 x + 20.0,
                 content_y + 88.0,
                 w - 40.0,
-                "This name is local; it is not an online identity.",
+                &tr(
+                    "starling.launcher.account.offline_name_local_note",
+                    "This name is local; it is not an online identity.",
+                ),
                 login_muted(),
             );
             if focused {
@@ -739,7 +860,7 @@ impl Login {
                     ui,
                     targets,
                     [x + 20.0, footer_y, w - 40.0, 42.0],
-                    "Done editing",
+                    &tr("starling.launcher.account.done_editing", "Done editing"),
                     Action::FinishNameEdit,
                     true,
                 );
@@ -749,7 +870,10 @@ impl Login {
                 ui,
                 targets,
                 [x + 20.0, footer_y, w - 40.0, 42.0],
-                "Use offline account",
+                &tr(
+                    "starling.launcher.account.use_offline_account",
+                    "Use offline account",
+                ),
                 Action::SelectOffline,
                 true,
             );
@@ -757,7 +881,10 @@ impl Login {
                 ui,
                 targets,
                 [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
-                "Back to accounts",
+                &tr(
+                    "starling.launcher.account.back_to_accounts",
+                    "Back to accounts",
+                ),
                 Action::Account,
                 false,
             );
@@ -801,10 +928,16 @@ impl Login {
             name_x,
             card[1] + 60.0,
             login_muted(),
-            if self.signed_in {
-                "Microsoft · Connected"
+            &if self.signed_in {
+                tr(
+                    "starling.launcher.account.microsoft_connected",
+                    "Microsoft · Connected",
+                )
             } else {
-                "Microsoft · Not connected"
+                tr(
+                    "starling.launcher.account.microsoft_not_connected",
+                    "Microsoft · Not connected",
+                )
             },
         );
 
@@ -826,7 +959,10 @@ impl Login {
                 x + 34.0,
                 row_y + 12.0,
                 login_muted(),
-                "SIGN-IN CODE",
+                &tr(
+                    "starling.launcher.account.sign_in_code_label",
+                    "SIGN-IN CODE",
+                ),
             );
             ui.text(
                 Face::SemiBold,
@@ -842,7 +978,7 @@ impl Login {
                 ui,
                 targets,
                 [x + 20.0, row_y, half, 38.0],
-                "Copy code",
+                &tr("starling.account.copy", "Copy code"),
                 Action::CopyLoginCode,
                 false,
             );
@@ -850,51 +986,87 @@ impl Login {
                 ui,
                 targets,
                 [x + 32.0 + half, row_y, half, 38.0],
-                "Open browser",
+                &tr("starling.launcher.account.open_browser", "Open browser"),
                 Action::LoginLink,
                 false,
             );
             row_y += 46.0;
         } else {
             let text = if self.signed_in {
-                "Your account is saved on this device. Sessions renew automatically."
+                tr(
+                    "starling.launcher.account.account_saved_note",
+                    "Your account is saved on this device. Sessions renew automatically.",
+                )
             } else {
-                "You sign in inside Microsoft's browser; this app never sees your password."
+                tr(
+                    "starling.launcher.account.microsoft_browser_note",
+                    "You sign in inside Microsoft's browser; this app never sees your password.",
+                )
             };
-            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, text, login_muted(), 2) + 8.0;
+            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, &text, login_muted(), 2) + 8.0;
         }
         let message = if matches!(&self.state, Some(SignInState::Starting)) {
-            "Requesting a sign-in code..."
+            tr(
+                "starling.launcher.account.requesting_sign_in_code",
+                "Requesting a sign-in code...",
+            )
         } else {
-            self.message.as_str()
+            self.message.clone()
         };
         if !message.is_empty() {
-            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, message, login_text(), 2) + 4.0;
+            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, &message, login_text(), 2) + 4.0;
         }
         if self.message.contains("not approved by Mojang") && row_y + 30.0 < footer_y - 54.0 {
             button(
                 ui,
                 targets,
                 [x + 20.0, row_y, w - 40.0, 30.0],
-                "Request Minecraft API approval",
+                &tr(
+                    "starling.launcher.account.request_minecraft_api_approval",
+                    "Request Minecraft API approval",
+                ),
                 Action::ReviewApp,
                 false,
             );
         }
         let (label, action) = if matches!(&self.state, Some(SignInState::Code(_))) {
-            ("Copy code and open browser", Action::LoginLink)
+            (
+                tr(
+                    "starling.launcher.account.copy_code_and_open_browser",
+                    "Copy code and open browser",
+                ),
+                Action::LoginLink,
+            )
         } else if self.pending() {
-            ("Restart browser sign-in", Action::SignIn)
+            (
+                tr(
+                    "starling.launcher.account.restart_browser_sign_in",
+                    "Restart browser sign-in",
+                ),
+                Action::SignIn,
+            )
         } else if self.signed_in {
-            ("Switch Microsoft account", Action::SignIn)
+            (
+                tr(
+                    "starling.launcher.account.switch_microsoft_account",
+                    "Switch Microsoft account",
+                ),
+                Action::SignIn,
+            )
         } else {
-            ("Sign in with browser", Action::SignIn)
+            (
+                tr(
+                    "starling.launcher.account.sign_in_with_browser",
+                    "Sign in with browser",
+                ),
+                Action::SignIn,
+            )
         };
         button(
             ui,
             targets,
             [x + 20.0, footer_y, w - 40.0, 42.0],
-            label,
+            &label,
             action,
             true,
         );
@@ -903,22 +1075,25 @@ impl Login {
             ui,
             targets,
             [x + 20.0, footer_y - 48.0, half, 38.0],
-            "Device code",
+            &tr("starling.launcher.account.device_code", "Device code"),
             Action::DeviceSignIn,
             false,
         );
         let (second_label, second_action) = if self.pending() {
-            ("Cancel", Action::CancelLogin)
+            (tr("starling.account.cancel", "Cancel"), Action::CancelLogin)
         } else if self.profile.is_some() {
-            ("Sign out", Action::SignOut)
+            (
+                tr("starling.launcher.account.sign_out", "Sign out"),
+                Action::SignOut,
+            )
         } else {
-            ("Back", Action::Account)
+            (tr("starling.account.back", "Back"), Action::Account)
         };
         button(
             ui,
             targets,
             [x + 32.0 + half, footer_y - 48.0, half, 38.0],
-            second_label,
+            &second_label,
             second_action,
             false,
         );

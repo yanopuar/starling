@@ -1514,7 +1514,9 @@ fn not_built(
     let mut out: Vec<Installed> = Vec::new();
     for path in paths {
         // Starling: either format, the registry's `.hnmod` bundle too (`native::Any`).
-        let bundle = match horizon_mod_package::index::native::Any::read(&path) {
+        // The scan, not the whole bundle: this runs each time the Mods page opens,
+        // and a bundle's content is nearly all of it (`Any::scan`).
+        let bundle = match horizon_mod_package::index::native::Any::scan(&path) {
             Ok(bundle) => bundle,
             // Said on its row: a file left out without a word looks like the folder isn't read.
             Err(e) => {
@@ -1537,7 +1539,7 @@ fn not_built(
                 continue;
             }
         };
-        let (id, version) = (bundle.id().to_owned(), bundle.version());
+        let (id, version) = (bundle.id.clone(), bundle.version.clone());
         let listed = rows.iter().chain(&out).any(|row| row.id == id);
         if !listed && !built.iter().any(|b| b.id == id) {
             out.push(Installed {

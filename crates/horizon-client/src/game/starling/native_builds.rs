@@ -83,6 +83,8 @@ enum Stage {
     Failed(String),
     /// What compiling mod `.0` means, before it starts.
     Warn(String),
+    /// Compile pressed with no native mod to compile: where they go.
+    Hint(String),
     /// On the build service: the water to fish in while it takes.
     Compiling,
 }
@@ -315,17 +317,44 @@ fn native_file(path: &std::path::Path) -> bool {
 
 /// The native mods in the folder that are on: what Compile sends (`bundles_body`).
 fn folder_mods_on(off: &BTreeSet<String>) -> BTreeSet<String> {
+    folder_native(off).0
+}
+
+/// The folder's native mods as the Mods page counts them: the ids turned on, the names
+/// of the `.hmod`/`.hnmod` files that are not native mods it can read (a
+/// `horizon-mod.toml` without a `[native]` section reads as no native package, however
+/// much Rust source the file carries; Compile leaves them out, so the page names them
+/// rather than only counting them), and how many readable ones there are in all,
+/// turned off ones included.
+fn folder_native(off: &BTreeSet<String>) -> (BTreeSet<String>, Vec<String>, usize) {
     let folder = Game::game_dir().join(horizon_client::mod_list::NATIVE_DIR);
-    std::fs::read_dir(&folder)
+    let (mut on, mut unreadable, mut readable) = (BTreeSet::new(), Vec::new(), 0);
+    for path in std::fs::read_dir(&folder)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|p| native_file(p))
-        .filter_map(|p| horizon_mod_package::index::native::Any::read(&p).ok())
-        .map(|bundle| bundle.id().to_owned())
-        .filter(|id| !off.contains(id))
-        .collect()
+    {
+        // The scan, remembered per file version: this counts the folder each time
+        // the Mods page opens or refreshes (`Any::scan`).
+        match horizon_mod_package::index::native::Any::scan(&path) {
+            Ok(bundle) => {
+                readable += 1;
+                if !off.contains(&bundle.id) {
+                    on.insert(bundle.id.clone());
+                }
+            }
+            Err(_) => unreadable.push(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        }
+    }
+    unreadable.sort();
+    (on, unreadable, readable)
 }
 
 /// A build on the phone made from the mods `wanted` as they are now (`request`), that loads at
@@ -482,35 +511,42 @@ fn bundles_body() -> Result<Vec<u8>, String> {
     // The `.hnmod` before a `.hmod` of the same mod: each goes once.
     paths.sort_by_key(|p| (p.extension().is_some_and(|e| e == "hmod"), p.clone()));
     let mut seen = BTreeSet::new();
-    let mut mods = Vec::new();
+    let mut mods: Vec<Arc<[u8]>> = Vec::new();
+    let mut total = 0usize;
     for path in paths {
-        let Ok(bundle) = horizon_mod_package::index::native::Any::read(&path) else {
+        // The scan's for-build bytes, made once per file version: the Mods page
+        // hashes this body (`request_digest`) each time it opens or refreshes, and
+        // the bundles whole are hundreds of MB of content Compile never sends.
+        let Ok(bundle) = horizon_mod_package::index::native::Any::scan(&path) else {
             continue;
         };
-        if off.contains(bundle.id()) || !seen.insert(bundle.id().to_owned()) {
+        if off.contains(&bundle.id) || !seen.insert(bundle.id.clone()) {
             continue;
         }
-        mods.push(
-            bundle
-                .for_build()
-                .map_err(|e| format!("{}: {e}", path.display()))?,
-        );
+        let bytes = bundle
+            .for_build
+            .clone()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        // Refused as it grows, not after the whole body is held: the page asks
+        // for the digest on the game thread.
+        total += 4 + bytes.len();
+        if total > LARGEST_REQUEST {
+            return Err(
+                "Your native mods are too big to compile together. Take some out of the folder and \
+                 try again."
+                    .into(),
+            );
+        }
+        mods.push(bytes);
     }
     if mods.is_empty() {
         return Err("There is no native mod to compile.".into());
     }
     mods.sort();
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(total);
     for bytes in mods {
         body.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
         body.extend_from_slice(&bytes);
-    }
-    if body.len() > LARGEST_REQUEST {
-        return Err(
-            "Your native mods are too big to compile together. Take some out of the folder and \
-             try again."
-                .into(),
-        );
     }
     Ok(body)
 }
@@ -688,14 +724,14 @@ fn store_wanted() -> Result<StoreWanted, String> {
     let mut wanted = Vec::new();
     let mut old = Vec::new();
     for path in paths {
-        let Ok(bundle) = horizon_mod_package::index::native::Any::read(&path) else {
+        let Ok(bundle) = horizon_mod_package::index::native::Any::scan(&path) else {
             continue;
         };
-        if off.contains(bundle.id()) || !seen.insert(bundle.id().to_owned()) {
+        if off.contains(&bundle.id) || !seen.insert(bundle.id.clone()) {
             continue;
         }
-        if !matches!(bundle, horizon_mod_package::index::native::Any::Flat(_)) {
-            old.push(bundle.id().to_owned());
+        if !bundle.flat {
+            old.push(bundle.id.clone());
             continue;
         }
         let source =
@@ -703,7 +739,7 @@ fn store_wanted() -> Result<StoreWanted, String> {
         wanted.push((
             path,
             store::Wanted {
-                id: bundle.id().to_owned(),
+                id: bundle.id.clone(),
                 source,
             },
         ));
@@ -1514,7 +1550,11 @@ impl Game<'_> {
 
     /// What the Mods page says above the mods: which game runs, which the next start runs, whether
     /// that build still loads, whether the native mods turned on are the ones in it, and the
-    /// buttons for each. None without native mods, a build or a chosen one.
+    /// buttons for each. Always there on a phone that can compile, with its Compile button:
+    /// gating it on the installed rows hid it exactly when it was needed, a native mod whose id
+    /// a content mod already lists gets no row of its own (`not_built`), and one whose manifest
+    /// has no `[native]` section gets only an unreadable-file row, so neither made a native row
+    /// while the folder held dozens of native mods.
     fn native_game(&self) -> Option<NativeGame> {
         if !SERVICE_SUPPORTED {
             return None;
@@ -1523,14 +1563,7 @@ impl Game<'_> {
         let mods = &self.settings.mods;
         let now = running();
         let next = chosen();
-        let native_rows = mods
-            .installed
-            .iter()
-            .any(|m| m.native.is_some() && !m.id.is_empty());
-        if now.is_none() && next.is_none() && !native_rows {
-            return None;
-        }
-        let wanted = folder_mods_on(&mods.disabled);
+        let (wanted, unreadable, readable) = folder_native(&mods.disabled);
         let compiling = self
             .native_builds
             .shared
@@ -1590,6 +1623,34 @@ impl Game<'_> {
             .as_ref()
             .is_some_and(|b| b.current_for(&wanted, request.as_deref()))
             || (next.is_none() && native_libs_current(&wanted, request.as_deref()));
+        if !wanted.is_empty() {
+            game.lines.push((
+                tr(
+                    "starling.mods.native.compile_count",
+                    &[&wanted.len().to_string()],
+                ),
+                false,
+            ));
+        } else if readable == 0 && unreadable.is_empty() {
+            game.lines
+                .push((tr("starling.mods.native.compile_hint", &[]), false));
+        }
+        if !unreadable.is_empty() {
+            game.lines.push((
+                tr(
+                    "starling.mods.native.compile_unreadable",
+                    &[&unreadable.len().to_string()],
+                ),
+                true,
+            ));
+            game.lines.push((
+                tr(
+                    "starling.mods.native.compile_unreadable_names",
+                    &[&unreadable.join(", ")],
+                ),
+                true,
+            ));
+        }
         if compiling {
             game.lines
                 .push((tr("starling.mods.native.compiling", &[]), false));
@@ -1597,8 +1658,8 @@ impl Game<'_> {
                 tr("starling.mods.native.show_compile", &[]),
                 NativeGameAct::ShowCompile,
             ));
-        } else if !wanted.is_empty() && (old.is_some() || !next_current) {
-            if old.is_none() {
+        } else {
+            if !wanted.is_empty() && old.is_none() && !next_current {
                 let key = if next_loads.is_some() {
                     "starling.mods.native.differs"
                 } else {
@@ -1606,10 +1667,11 @@ impl Game<'_> {
                 };
                 game.lines.push((tr(key, &[]), false));
             }
-            // One Compile for every native mod chosen below; its card offers GitHub and the build
-            // server.
+            // The page's standing Compile entry, whether or not a build is already current:
+            // one Compile for every native mod in the folder that is on; its card offers
+            // GitHub and the build server. With none to compile it says where they go.
             game.buttons.push((
-                tr("starling.mods.native.compile", &[]),
+                tr("starling.mods.native.compile_native", &[]),
                 NativeGameAct::Compile,
             ));
         }
@@ -1681,6 +1743,8 @@ impl Game<'_> {
                 card.on_github = act == NativeGameAct::CompileOnGithub;
                 card.stage = Some(if compiling {
                     Stage::Compiling
+                } else if wanted.is_empty() {
+                    Stage::Hint(tr("starling.mods.native.compile_hint", &[]))
                 } else {
                     Stage::Warn(mods_label(&wanted))
                 });
@@ -1886,6 +1950,7 @@ impl Game<'_> {
                 }
                 ("Native mods".to_owned(), e.clone())
             }
+            Stage::Hint(e) => ("Native mods".to_owned(), e.clone()),
             Stage::Warn(id) => {
                 let github = custom_host
                     .is_none()

@@ -4123,7 +4123,7 @@ fn tuple_shapes_follow_final_state_order_and_separate_collision() {
             Tag::IntArray(vec![-1, -1]),
         ),
     ]));
-    plan.nbt(&mut tag);
+    plan.nbt(&mut tag).unwrap();
     plan.declared_shapes(&mut tag, true).unwrap();
     let Some(Tag::List(entries)) = tag.get("shapes") else {
         panic!("shapes")
@@ -4185,7 +4185,7 @@ fn declared_shapes_drive_lighting_and_occlusion() {
                 Tag::IntArray(vec![-1, -1]),
             ),
         ]));
-        plan.nbt(&mut shapes);
+        plan.nbt(&mut shapes).unwrap();
         plan.declared_shapes(&mut shapes, false).unwrap();
         let Some(Tag::List(entries)) = shapes.get("shapes") else {
             panic!("shapes")
@@ -4936,7 +4936,7 @@ fn the_nbt_tables_fan_out_with_the_states() {
         ),
         (JavaString::from("cached_shapes"), Tag::IntArray(vec![7, 9])),
     ]));
-    plan.nbt(&mut tag);
+    plan.nbt(&mut tag).unwrap();
     let Some(Tag::List(states)) = tag.get("states") else {
         panic!("no states")
     };
@@ -5014,7 +5014,7 @@ fn a_shape_and_the_state_count_cover_every_combination() {
             Tag::IntArray(vec![-1, -1]),
         ),
     ]));
-    plan.nbt(&mut tag);
+    plan.nbt(&mut tag).unwrap();
     plan.declared_shapes(&mut tag, true).unwrap();
     let Some(Tag::List(entries)) = tag.get("shapes") else {
         panic!("no shapes")

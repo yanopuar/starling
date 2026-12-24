@@ -34,6 +34,82 @@ pub struct Language {
 }
 pub const DEFAULT: &str = "en_us";
 
+/// The language codes vanilla ships (and Horizon bundles tables for), for
+/// validating a system locale before the prepared resources exist to ask
+/// [`available`]. Regional variants vanilla has but Horizon reads through
+/// another table (`bundled_code`) are listed too.
+pub const KNOWN_CODES: &[&str] = &[
+    "af_za", "ar_sa", "az_az", "ba_ru", "be_by", "bg_bg", "br_fr", "bs_ba", "ca_es", "cs_cz",
+    "cv_cu", "cy_gb", "da_dk", "de_at", "de_ch", "de_de", "el_gr", "en_au", "en_ca", "en_gb",
+    "en_nz", "en_us", "eo_uy", "es_ar", "es_cl", "es_ec", "es_es", "es_mx", "es_uy", "es_ve",
+    "et_ee", "eu_es", "fa_ir", "fi_fi", "fil_ph", "fo_fo", "fr_ca", "fr_ch", "fr_fr", "fur_it",
+    "fy_nl", "ga_ie", "gd_gb", "gl_es", "haw_us", "he_il", "hi_in", "hr_hr", "hu_hu", "hy_am",
+    "id_id", "ig_ng", "is_is", "it_it", "ja_jp", "ka_ge", "kk_kz", "kn_in", "ko_kr", "ky_kg",
+    "la_la", "lb_lu", "li_li", "lmo", "lo_la", "lt_lt", "lv_lv", "lzh", "mk_mk", "mn_mn", "ms_my",
+    "mt_mt", "nl_nl", "no_no", "oc_fr", "pl_pl", "pt_br", "pt_pt", "ro_ro", "ru_ru", "sah_sah",
+    "se_no", "sk_sk", "sl_si", "so_so", "sq_al", "sr_cs", "sr_sp", "sv_se", "szl", "ta_in",
+    "th_th", "tr_tr", "tt_ru", "uk_ua", "ur_pk", "uz_uz", "vec_it", "vi_vn", "yi_de", "yo_ng",
+    "zh_cn", "zh_tw",
+];
+
+/// The game language for a system locale tag (`zh-Hans-CN`, `en_GB`, `ja`),
+/// the first candidate `available` holds, else [`DEFAULT`]. Chinese picks by
+/// script, then region: Traditional (`Hant`, TW/HK/MO) reads `zh_tw` where
+/// it exists and Simplified otherwise; every other language tries
+/// `lang_region`, then the first `lang_*` available.
+pub fn system_language_code(locale: &str, available: &[&str]) -> String {
+    let subtags: Vec<String> = locale
+        .split(['-', '_'])
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    let Some(lang) = subtags.first().map(String::as_str) else {
+        return DEFAULT.into();
+    };
+    // Java's legacy codes, as Android may still report them.
+    let lang = match lang {
+        "in" => "id",
+        "iw" => "he",
+        "ji" => "yi",
+        "nb" | "nn" => "no",
+        other => other,
+    };
+    let script = subtags.iter().find(|s| s.len() == 4).map(String::as_str);
+    let region = subtags
+        .iter()
+        .skip(1)
+        .find(|s| s.len() == 2 || s.len() == 3)
+        .map(String::as_str);
+    let mut candidates: Vec<String> = Vec::new();
+    if lang == "zh" {
+        let traditional = script == Some("hant")
+            || (script != Some("hans") && matches!(region, Some("tw" | "hk" | "mo")));
+        if traditional {
+            candidates.push("zh_tw".into());
+        }
+        candidates.push("zh_cn".into());
+    } else {
+        if let Some(region) = region {
+            candidates.push(format!("{lang}_{region}"));
+        }
+        candidates.push(format!("{lang}_{lang}"));
+        if lang == "en" {
+            candidates.push(DEFAULT.into());
+        }
+        let prefix = format!("{lang}_");
+        if let Some(code) = available.iter().find(|c| c.starts_with(&prefix)) {
+            candidates.push((*code).into());
+        }
+        if available.contains(&lang) {
+            candidates.push(lang.into());
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|c| available.contains(&c.as_str()))
+        .unwrap_or_else(|| DEFAULT.into())
+}
+
 static CURRENT: RwLock<Option<Arc<Language>>> = RwLock::new(None);
 /// A language that only the calling thread sees, and the keys it was asked for and did not have
 /// (`scoped`).
@@ -782,6 +858,40 @@ pub fn tr(key: &str, args: &[&dyn std::fmt::Display]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn system_locale_maps_to_a_game_language() {
+        let code = |locale: &str| system_language_code(locale, KNOWN_CODES);
+        // Simplified Chinese: script, region, or bare.
+        assert_eq!(code("zh-Hans-CN"), "zh_cn");
+        assert_eq!(code("zh-CN"), "zh_cn");
+        assert_eq!(code("zh-SG"), "zh_cn");
+        assert_eq!(code("zh"), "zh_cn");
+        assert_eq!(code("zh_Hans"), "zh_cn");
+        // Traditional Chinese, and its fallback where zh_tw is unavailable.
+        assert_eq!(code("zh-Hant-TW"), "zh_tw");
+        assert_eq!(code("zh-TW"), "zh_tw");
+        assert_eq!(code("zh-HK"), "zh_tw");
+        assert_eq!(
+            system_language_code("zh-Hant", &["en_us", "zh_cn"]),
+            "zh_cn"
+        );
+        // English and the generic lang_region rule.
+        assert_eq!(code("en"), "en_us");
+        assert_eq!(code("en-US"), "en_us");
+        assert_eq!(code("en-GB"), "en_gb");
+        assert_eq!(code("ja-JP"), "ja_jp");
+        assert_eq!(code("ja"), "ja_jp");
+        assert_eq!(code("pt-BR"), "pt_br");
+        assert_eq!(code("de-AT"), "de_at");
+        assert_eq!(code("fr-CA"), "fr_ca");
+        assert_eq!(code("ko-KR"), "ko_kr");
+        // A region vanilla has no table for keeps the language.
+        assert_eq!(code("es-419"), "es_es");
+        // Unknown or empty locales read English.
+        assert_eq!(code("xx-YY"), "en_us");
+        assert_eq!(code(""), "en_us");
+        assert_eq!(system_language_code("zh-CN", &["en_us"]), "en_us");
+    }
     struct Mem(HashMap<String, Vec<u8>>);
     impl ResourceSource for Mem {
         fn read(&self, path: &str) -> Option<Vec<u8>> {

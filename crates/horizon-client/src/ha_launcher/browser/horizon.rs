@@ -8,6 +8,7 @@ use super::{
     details::{Details, Link},
     download, installed, java,
 };
+use crate::ha_launcher::{tr, trf};
 use horizon_mod_package::index::{self, Index, Trust};
 use std::collections::HashMap;
 use std::fs;
@@ -106,8 +107,16 @@ fn fetch_index() -> Result<(Index, String), String> {
     let at = location();
     let text = if at.starts_with("https://") {
         let response = download::agent(&at).get(&at).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("The mod registry answered {code}."),
-            ureq::Error::Transport(t) => format!("The mod registry can't be reached: {t}"),
+            ureq::Error::Status(code, _) => trf(
+                "starling.launcher.mods.horizon.registry_answered",
+                "The mod registry answered %s.",
+                &[&code],
+            ),
+            ureq::Error::Transport(t) => trf(
+                "starling.launcher.mods.horizon.registry_unreachable",
+                "The mod registry can't be reached: %s",
+                &[&t],
+            ),
         })?;
         let mut text = String::new();
         response
@@ -247,37 +256,54 @@ pub fn trust_and_capabilities(id: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut lines = vec![if official(p) {
-        "Made by Horizon".to_owned()
+        tr(
+            "starling.launcher.mods.horizon.made_by_horizon",
+            "Made by Horizon",
+        )
     } else {
-        format!(
-            "Made by {}. Not made or endorsed by the Horizon project ({POLICY})",
-            p.authors.join(", ")
+        trf(
+            "starling.launcher.mods.horizon.made_by_not_endorsed",
+            "Made by %s. Not made or endorsed by the Horizon project (%s)",
+            &[&p.authors.join(", "), &POLICY],
         )
     }];
     lines.push(match &p.key {
-        Some(_) => "Signed by its author: the launcher checks the signature".to_owned(),
-        None => "Unsigned: the launcher checks its checksum only".to_owned(),
+        Some(_) => tr(
+            "starling.launcher.mods.horizon.signed_by_author",
+            "Signed by its author: the launcher checks the signature",
+        ),
+        None => tr(
+            "starling.launcher.mods.horizon.unsigned_checksum_only",
+            "Unsigned: the launcher checks its checksum only",
+        ),
     });
     if p.kind == index::Kind::NativeMod {
-        lines.push(
-            "Native code: it is compiled into the game and runs with full access to your computer. Its source was reviewed before it was listed".into(),
-        );
+        lines.push(tr(
+            "starling.launcher.mods.horizon.native_code_warning",
+            "Native code: it is compiled into the game and runs with full access to your computer. Its source was reviewed before it was listed",
+        ));
         if let Some(v) = p.versions.first() {
             let pin = v.api.split('/').nth(1).unwrap_or_default();
-            lines.push(format!(
-                "Built by the launcher on Horizon {}",
-                &pin[..pin.len().min(7)]
+            lines.push(trf(
+                "starling.launcher.mods.horizon.built_by_launcher_on",
+                "Built by the launcher on Horizon %s",
+                &[&&pin[..pin.len().min(7)]],
             ));
         }
     }
     if let Some(v) = p.versions.first().filter(|_| p.kind == index::Kind::Mod) {
-        lines.extend(
-            v.capabilities
-                .iter()
-                .map(|c| format!("May {}", c.describe())),
-        );
+        lines.extend(v.capabilities.iter().map(|c| {
+            trf(
+                "starling.launcher.mods.horizon.may",
+                "May %s",
+                &[&c.describe()],
+            )
+        }));
         if v.capabilities.is_empty() {
-            lines.push("Asks for nothing beyond its own log".into());
+            lines.push(tr(
+                "starling.launcher.mods.horizon.asks_for_nothing",
+                "Asks for nothing beyond its own log",
+            ));
         }
     }
     lines
@@ -337,8 +363,14 @@ fn version_of(
         required: v.requires.iter().map(|r| r.id.clone()).collect(),
         blocked: index
             .revoked(&p.id, &v.file.sha256)
-            .map(|r| format!("taken down: {}", r.reason))
-            .or_else(|| needs_newer(v, level).then(|| NEEDS_NEWER.to_string())),
+            .map(|r| {
+                trf(
+                    "starling.launcher.mods.horizon.taken_down_reason",
+                    "taken down: %s",
+                    &[&r.reason],
+                )
+            })
+            .or_else(|| needs_newer(v, level).then(needs_newer_text)),
     }
 }
 
@@ -395,23 +427,31 @@ impl Source for Registry {
 
     fn project(&self, id: &str) -> Result<Project, String> {
         let index = index()?;
-        let p = index
-            .project(id)
-            .ok_or_else(|| format!("{id} isn't in Horizon's registry."))?;
+        let p = index.project(id).ok_or_else(|| {
+            trf(
+                "starling.launcher.mods.horizon.not_in_registry",
+                "%s isn't in Horizon's registry.",
+                &[&id],
+            )
+        })?;
         project_of(p).ok_or_else(|| {
-            format!(
-                "{} is a {} in Horizon's registry: this launcher can't install those yet.",
-                p.name,
-                p.kind.name()
+            trf(
+                "starling.launcher.mods.horizon.kind_not_installable_yet",
+                "%s is a %s in Horizon's registry: this launcher can't install those yet.",
+                &[&p.name, &p.kind.name()],
             )
         })
     }
 
     fn versions(&self, project: &Project) -> Result<Vec<Version>, String> {
         let index = index()?;
-        let p = index
-            .project(&project.id)
-            .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
+        let p = index.project(&project.id).ok_or_else(|| {
+            trf(
+                "starling.launcher.mods.horizon.not_in_registry",
+                "%s isn't in Horizon's registry.",
+                &[&project.title],
+            )
+        })?;
         let level = crate::ha_launcher::backend::game_mod_api_level();
         Ok(p.versions
             .iter()
@@ -422,21 +462,33 @@ impl Source for Registry {
     fn details(&self, project: &Project) -> Result<Details, String> {
         refresh_ratings();
         let index = index()?;
-        let p = index
-            .project(&project.id)
-            .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
+        let p = index.project(&project.id).ok_or_else(|| {
+            trf(
+                "starling.launcher.mods.horizon.not_in_registry",
+                "%s isn't in Horizon's registry.",
+                &[&project.title],
+            )
+        })?;
         let newest = p.versions.first();
         let mut body = p.description.clone();
         if let Some(v) = newest.filter(|v| !v.capabilities.is_empty()) {
-            body.push_str("\n\n## What it may do\n\n");
+            body.push_str(&tr(
+                "starling.launcher.mods.horizon.what_it_may_do_heading",
+                "\n\n## What it may do\n\n",
+            ));
             for c in &v.capabilities {
-                body.push_str(&format!("- May {}\n", c.describe()));
+                body.push_str(&trf(
+                    "starling.launcher.mods.horizon.may_bullet",
+                    "- May %s\n",
+                    &[&c.describe()],
+                ));
             }
         }
         if let Some(v) = newest.filter(|v| !v.requires.is_empty()) {
-            body.push_str(
+            body.push_str(&tr(
+                "starling.launcher.mods.horizon.its_mods_heading",
                 "\n\n## Its mods\n\nInstalled with it into its own profile, each checked:\n\n",
-            );
+            ));
             for r in &v.requires {
                 let found = index
                     .project(&r.id)
@@ -445,7 +497,11 @@ impl Source for Registry {
                 let may: Vec<&str> = w.capabilities.iter().map(|c| c.describe()).collect();
                 let may = match may.is_empty() {
                     true => String::new(),
-                    false => format!(": may {}", may.join(", ")),
+                    false => trf(
+                        "starling.launcher.mods.horizon.may_suffix",
+                        ": may %s",
+                        &[&may.join(", ")],
+                    ),
                 };
                 body.push_str(&format!("- {} {}{may}\n", m.name, w.version));
             }
@@ -459,15 +515,15 @@ impl Source for Registry {
             body,
             links: [
                 Link {
-                    label: "Source".into(),
+                    label: tr("starling.launcher.mods.link.source", "Source"),
                     url: p.source.clone(),
                 },
                 Link {
-                    label: "Page".into(),
+                    label: tr("starling.launcher.mods.link.page", "Page"),
                     url: project.page.clone(),
                 },
                 Link {
-                    label: "Report".into(),
+                    label: tr("starling.launcher.mods.link.report", "Report"),
                     url: format!("{REPORT}&title={}", p.id),
                 },
             ]
@@ -534,8 +590,14 @@ fn relative(kind: Kind, id: &str, file_name: &str) -> Result<String, String> {
         Kind::Mod => Ok(format!("{}/{id}.hmod", java::MODS_DIR)),
         Kind::ResourcePack => Ok(format!("resourcepacks/{file_name}")),
         Kind::Shader => Ok(format!("shaderpacks/{file_name}")),
-        Kind::Modpack => Err("A modpack installs as its own profile (pack::install).".into()),
-        Kind::DataPack => Err("Horizon's registry has no data packs.".into()),
+        Kind::Modpack => Err(tr(
+            "starling.launcher.mods.horizon.modpack_own_profile",
+            "A modpack installs as its own profile (pack::install).",
+        )),
+        Kind::DataPack => Err(tr(
+            "starling.launcher.mods.horizon.registry_no_data_packs",
+            "Horizon's registry has no data packs.",
+        )),
     }
 }
 
@@ -561,9 +623,13 @@ fn install_from(
     home: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<installed::Entry>, String> {
-    let p = index
-        .project(&project.id)
-        .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
+    let p = index.project(&project.id).ok_or_else(|| {
+        trf(
+            "starling.launcher.mods.horizon.not_in_registry",
+            "%s isn't in Horizon's registry.",
+            &[&project.title],
+        )
+    })?;
     let v = newest(index, p, level)?;
     install_version(index, local, p, v, home, progress).map(|e| vec![e])
 }
@@ -586,13 +652,30 @@ fn newest<'a>(
         }
     }
     Err(match taken_down {
-        _ if too_new => format!("{} {NEEDS_NEWER}: update it first.", p.name),
-        Some(r) => format!("{} was taken down: {}", p.name, r.reason),
-        None => format!("{} has no version for {GAME} to install.", p.name),
+        _ if too_new => trf(
+            "starling.launcher.mods.horizon.needs_newer_update_first",
+            "%s needs a newer Horizon than the game you play: update it first.",
+            &[&p.name],
+        ),
+        Some(r) => trf(
+            "starling.launcher.mods.horizon.was_taken_down",
+            "%s was taken down: %s",
+            &[&p.name, &r.reason],
+        ),
+        None => trf(
+            "starling.launcher.mods.horizon.no_version_for_game",
+            "%s has no version for %s to install.",
+            &[&p.name, &GAME],
+        ),
     })
 }
 
-const NEEDS_NEWER: &str = "needs a newer Horizon than the game you play";
+fn needs_newer_text() -> String {
+    tr(
+        "starling.launcher.mods.horizon.needs_newer",
+        "needs a newer Horizon than the game you play",
+    )
+}
 
 /// Whether version `v` calls mod API functions a game serving `level` doesn't have.
 /// The registry now names an API line (`api`), which the game checks as it loads the mod.
@@ -611,9 +694,19 @@ fn install_version(
     home: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<installed::Entry, String> {
-    let project = project_of(p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;
+    let project = project_of(p).ok_or_else(|| {
+        trf(
+            "starling.launcher.mods.horizon.cant_install_here",
+            "%s can't be installed here.",
+            &[&p.name],
+        )
+    })?;
     if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
-        return Err(format!("{} was taken down: {}", p.name, r.reason));
+        return Err(trf(
+            "starling.launcher.mods.horizon.was_taken_down",
+            "%s was taken down: %s",
+            &[&p.name, &r.reason],
+        ));
     }
     let native = p.kind == index::Kind::NativeMod;
     let relative = match native {
@@ -630,21 +723,26 @@ fn install_version(
     let taken_by = list.entries.iter().find(|e| !ours(e) && e.file == relative);
     let folder_mod = home.join(java::MODS_DIR).join(&p.id);
     if let Some(other) = taken_by {
-        return Err(format!(
-            "{relative} belongs to {}: remove it first.",
-            other.title
+        return Err(trf(
+            "starling.launcher.mods.horizon.file_belongs_to_remove_first",
+            "%s belongs to %s: remove it first.",
+            &[&relative, &other.title],
         ));
     }
     let clash = target.exists() && old.as_ref().is_none_or(|o| o.file != relative);
     if project.kind == Kind::Mod && (clash || (!native && folder_mod.exists())) {
-        return Err(format!(
-            "A mod with the id {} is already in {}: move it away first.",
-            p.id,
-            java::MODS_DIR
+        return Err(trf(
+            "starling.launcher.mods.horizon.mod_id_already_there",
+            "A mod with the id %s is already in %s: move it away first.",
+            &[&p.id, &java::MODS_DIR],
         ));
     }
     if clash {
-        return Err(format!("{relative} is already there: move it away first."));
+        return Err(trf(
+            "starling.launcher.mods.horizon.file_already_there",
+            "%s is already there: move it away first.",
+            &[&relative],
+        ));
     }
     let line = format!("{} {}", p.name, v.version);
     let file = &version_of(index, p, v, None).files[0];
@@ -655,7 +753,11 @@ fn install_version(
         match native {
             true => index::native::Bundle::read(&path).and_then(|b| match b.manifest.id == p.id {
                 true => Ok(trust),
-                false => Err(format!("it is {}, not {}", b.manifest.id, p.id)),
+                false => Err(trf(
+                    "starling.launcher.mods.horizon.it_is_not",
+                    "it is %s, not %s",
+                    &[&b.manifest.id, &p.id],
+                )),
             }),
             false => Ok(trust),
         }
@@ -740,15 +842,17 @@ pub fn turn_off_revoked(index: &Index, home: &Path) -> Vec<String> {
         };
         if let (Kind::Mod, Some(id)) = (e.kind, mod_id(&e)) {
             if java::is_enabled(home, id) && java::set_enabled(home, id, false).is_ok() {
-                out.push(format!(
-                    "{} was taken down and is off: {}",
-                    e.title, r.reason
+                out.push(trf(
+                    "starling.launcher.mods.horizon.taken_down_and_off",
+                    "%s was taken down and is off: %s",
+                    &[&e.title, &r.reason],
                 ));
             }
         } else if matches!(e.kind, Kind::ResourcePack | Kind::Shader) {
-            out.push(format!(
-                "{} was taken down: {} Remove it.",
-                e.title, r.reason
+            out.push(trf(
+                "starling.launcher.mods.horizon.taken_down_remove_it",
+                "%s was taken down: %s Remove it.",
+                &[&e.title, &r.reason],
             ));
         }
     }

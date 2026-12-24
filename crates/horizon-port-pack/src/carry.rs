@@ -75,6 +75,267 @@ fn result_before_1_20_5(recipe: &Value) -> bool {
     r.get("item").is_some() && r.get("id").is_none()
 }
 
+/// SNBT as JSON: compounds, lists, `[I;...]` arrays, quoted and bare
+/// strings, numbers with their type suffixes (`1b`, `2.5f`, `3L`) and
+/// booleans. `None` for what it cannot read, so a conversion that needs
+/// the tag is refused rather than guessed.
+fn parse_snbt(text: &str) -> Option<Value> {
+    fn value(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<Value> {
+        skip(chars);
+        match chars.peek()? {
+            '{' => {
+                chars.next();
+                let mut out = serde_json::Map::new();
+                skip(chars);
+                if chars.peek() == Some(&'}') {
+                    chars.next();
+                    return Some(Value::Object(out));
+                }
+                loop {
+                    let key = string(chars)?;
+                    skip(chars);
+                    if chars.next() != Some(':') {
+                        return None;
+                    }
+                    let v = value(chars)?;
+                    out.insert(key, v);
+                    skip(chars);
+                    match chars.next()? {
+                        ',' => {}
+                        '}' => return Some(Value::Object(out)),
+                        _ => return None,
+                    }
+                }
+            }
+            '[' => {
+                chars.next();
+                // A typed array `[I;1,2]`, `[B;...]`, `[L;...]` is a list of numbers.
+                let mut typed = chars.clone();
+                if matches!(typed.next(), Some('B' | 'I' | 'L')) && typed.next() == Some(';') {
+                    *chars = typed;
+                }
+                let mut out = Vec::new();
+                skip(chars);
+                if chars.peek() == Some(&']') {
+                    chars.next();
+                    return Some(Value::Array(out));
+                }
+                loop {
+                    out.push(value(chars)?);
+                    skip(chars);
+                    match chars.next()? {
+                        ',' => {}
+                        ']' => return Some(Value::Array(out)),
+                        _ => return None,
+                    }
+                }
+            }
+            '"' | '\'' => Some(Value::String(string(chars)?)),
+            _ => {
+                let mut word = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c.is_alphanumeric() || "+-._".contains(c) {
+                        word.push(c);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                match word.as_str() {
+                    "" => None,
+                    "true" => Some(json!(true)),
+                    "false" => Some(json!(false)),
+                    _ => {
+                        let number = word
+                            .trim_end_matches(['b', 'B', 's', 'S', 'l', 'L', 'f', 'F', 'd', 'D']);
+                        number
+                            .parse::<i64>()
+                            .map(Value::from)
+                            .or_else(|_| number.parse::<f64>().map(Value::from))
+                            .ok()
+                            .or(Some(Value::String(word)))
+                    }
+                }
+            }
+        }
+    }
+    fn skip(chars: &mut std::iter::Peekable<std::str::Chars>) {
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+    }
+    fn string(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<String> {
+        skip(chars);
+        match chars.peek()? {
+            quote @ ('"' | '\'') => {
+                let quote = *quote;
+                chars.next();
+                let mut out = String::new();
+                loop {
+                    match chars.next()? {
+                        '\\' => out.push(chars.next()?),
+                        c if c == quote => return Some(out),
+                        c => out.push(c),
+                    }
+                }
+            }
+            _ => {
+                let mut out = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c.is_alphanumeric() || "_-.+".contains(c) {
+                        out.push(c);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                (!out.is_empty()).then_some(out)
+            }
+        }
+    }
+    let mut chars = text.chars().peekable();
+    let v = value(&mut chars)?;
+    skip(&mut chars);
+    chars.next().is_none().then_some(v)
+}
+
+/// A text component held as a JSON string (1.20's `display.Name`), as the
+/// component itself; a plain string stays one.
+fn text_component(v: &Value) -> Value {
+    match v.as_str() {
+        Some(s) => serde_json::from_str(s).unwrap_or_else(|_| json!(s)),
+        None => v.clone(),
+    }
+}
+
+/// An item's pre-1.20.5 NBT as 26.3 components: the keys vanilla's own
+/// datafixer maps (`display`, `Damage`, `Enchantments`, `Potion`,
+/// `BlockEntityTag`, `EntityTag`), the rest under `minecraft:custom_data`
+/// as the component era keeps them. `None` when the SNBT does not parse
+/// or is not a compound.
+fn nbt_to_components(snbt: &str) -> Option<Value> {
+    let Value::Object(mut tag) = parse_snbt(snbt)? else {
+        return None;
+    };
+    let mut components = serde_json::Map::new();
+    if let Some(Value::Object(mut display)) = tag.remove("display") {
+        if let Some(name) = display.remove("Name") {
+            components.insert("minecraft:custom_name".into(), text_component(&name));
+        }
+        if let Some(Value::Array(lore)) = display.remove("Lore") {
+            let lore: Vec<Value> = lore.iter().map(text_component).collect();
+            components.insert("minecraft:lore".into(), Value::Array(lore));
+        }
+        if let Some(color) = display.remove("color") {
+            components.insert("minecraft:dyed_color".into(), color);
+        }
+        if !display.is_empty() {
+            tag.insert("display".into(), Value::Object(display));
+        }
+    }
+    if let Some(damage) = tag.remove("Damage") {
+        components.insert("minecraft:damage".into(), damage);
+    }
+    if let Some(Value::Array(list)) = tag.remove("Enchantments") {
+        let mut levels = serde_json::Map::new();
+        for e in &list {
+            if let (Some(id), Some(level)) = (e["id"].as_str(), e["lvl"].as_i64()) {
+                levels.insert(id.to_owned(), json!(level));
+            }
+        }
+        if !levels.is_empty() {
+            components.insert(
+                "minecraft:enchantments".into(),
+                json!({"levels": Value::Object(levels)}),
+            );
+        }
+    }
+    if let Some(potion) = tag.remove("Potion") {
+        components.insert(
+            "minecraft:potion_contents".into(),
+            json!({"potion": potion}),
+        );
+    }
+    if let Some(block) = tag.remove("BlockEntityTag") {
+        components.insert("minecraft:block_entity_data".into(), block);
+    }
+    if let Some(entity) = tag.remove("EntityTag") {
+        components.insert("minecraft:entity_data".into(), entity);
+    }
+    if !tag.is_empty() {
+        components.insert("minecraft:custom_data".into(), Value::Object(tag));
+    }
+    Some(Value::Object(components))
+}
+
+/// Whether an ingredient matches on NBT (Forge's `forge:nbt` /
+/// `forge:partial_nbt`, or an `nbt` field): 26.3's ingredients name an
+/// item or a tag only, so such a recipe has no form to upgrade to.
+fn ingredient_has_nbt(v: &Value) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(ingredient_has_nbt),
+        Value::Object(o) => {
+            o.contains_key("nbt")
+                || o.get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.ends_with(":nbt") || t.ends_with(":partial_nbt"))
+        }
+        _ => false,
+    }
+}
+
+/// A recipe's result before 1.20.5 upgraded in place: `item` becomes
+/// `id`, `nbt` becomes `components` ([`nbt_to_components`]). Whether it
+/// changed; `Err` when the NBT cannot be converted or an ingredient
+/// matches on NBT, so the caller leaves the recipe out and says so.
+fn upgrade_old_result(recipe: &mut Value) -> Result<bool, ()> {
+    // A custom type's ingredients are its own format, kept with the recipe;
+    // a vanilla type's NBT ingredient has no 26.3 form at all.
+    let vanilla = recipe["type"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("minecraft:") || !t.contains(':'));
+    for field in [
+        "key",
+        "ingredients",
+        "ingredient",
+        "base",
+        "addition",
+        "template",
+    ]
+    .into_iter()
+    .filter(|_| vanilla)
+    {
+        let ingredients: Vec<&Value> = match &recipe[field] {
+            Value::Object(o) => o.values().collect(),
+            Value::Array(a) => a.iter().collect(),
+            other => vec![other],
+        };
+        if ingredients.into_iter().any(ingredient_has_nbt) {
+            return Err(());
+        }
+    }
+    let Some(result) = recipe.get_mut("result").and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    if let Some(nbt) = result.remove("nbt") {
+        let components = nbt
+            .as_str()
+            .and_then(nbt_to_components)
+            .filter(|c| c.as_object().is_some_and(|o| !o.is_empty()))
+            .ok_or(())?;
+        result.insert("components".into(), components);
+        changed = true;
+    }
+    if !result.contains_key("id")
+        && let Some(item) = result.remove("item")
+    {
+        result.insert("id".into(), item);
+        changed = true;
+    }
+    Ok(changed)
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
     /// Made for 1.20 or older ([`old_layout`]): its data files were carried under 1.21's
@@ -104,11 +365,58 @@ pub struct Report {
     pub loot_tables_added: usize,
     /// Worldgen and structure files (`data/<id>/worldgen/`, `structure/`).
     pub worldgen: usize,
-    /// Recipes left as they were: custom types, NeoForge conditions, results before 1.20.5.
+    /// Recipes left as they were: custom types Horizon does not have.
     pub recipes_kept: Vec<String>,
-    /// Of those, the recipes whose result names its item as `item` ([`result_before_1_20_5`]).
+    /// Recipe results before 1.20.5 (`{"item": id}`) upgraded to `id`, their
+    /// `nbt` converted to `components` ([`upgrade_old_result`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub recipes_result_upgraded: usize,
+    /// Recipes moved to `outside/` because their result or ingredient NBT
+    /// has no components form the carry can write ([`upgrade_old_result`]):
+    /// a missing recipe, never a silently wrong product.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recipes_nbt_dropped: Vec<String>,
+    /// Of the dropped, the results still naming `item` ([`result_before_1_20_5`]).
     #[serde(skip_serializing_if = "is_zero")]
     pub recipes_old_result: usize,
+    /// Files whose loader conditions (`neoforge:conditions` or Forge's
+    /// `forge:conditions`) passed and were stripped: 26.3 has no use for them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub conditions_stripped: usize,
+    /// Non-recipe files whose load conditions do not pass, in `outside/`
+    /// (recipes are [`Report::recipes_off`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions_off: Vec<String>,
+    /// Legacy loot functions, conditions and item predicates rewritten
+    /// ([`upgrade_loot`]): `set_nbt`, `looting_enchant`, `killer`, ...
+    #[serde(skip_serializing_if = "is_zero")]
+    pub loot_legacy_upgraded: usize,
+    /// `data/forge/tags/` files migrated to the convention namespace
+    /// (`data/c/tags/`), and `#forge:` / `{"tag": "forge:..."}` references
+    /// rewritten to `#c:` / `c:`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub forge_tags_migrated: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub forge_tag_refs_rewritten: usize,
+    /// `data/forge/biome_modifier/` files moved under the mod's own
+    /// namespace, where the game reads them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub biome_modifiers_carried: usize,
+    /// Biome modifiers left in `outside/`: a `biomes` filter or a type the
+    /// game does not read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub biome_modifiers_left: Vec<String>,
+    /// Forge loot modifiers, which the game does not read, in `outside/`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loot_modifiers_left: Vec<String>,
+    /// Data files naming a vanilla id renamed since 1.20.1, rewritten
+    /// ([`RENAMED_IDS`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ids_renamed: usize,
+    /// Worldgen number providers unwrapped from their pre-1.20.5
+    /// `{"type": "...:constant", "value": n}` form.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub worldgen_providers_unwrapped: usize,
     /// Recipes whose result is one of the mod's own items that isn't declared (its block was
     /// left out), moved to `outside/`: vanilla refuses a recipe for an unknown item, and the
     /// game would craft air.
@@ -316,7 +624,10 @@ pub fn ingredient(v: &Value) -> Option<Value> {
 /// a vanilla type or one of its ingredients has no 26.3 form.
 pub fn upgrade_recipe(recipe: &mut Value) -> bool {
     let kind = recipe["type"].as_str().unwrap_or("");
-    if !kind.starts_with("minecraft:") || recipe.get("neoforge:conditions").is_some() {
+    if !kind.starts_with("minecraft:")
+        || recipe.get("neoforge:conditions").is_some()
+        || recipe.get("forge:conditions").is_some()
+    {
         return false;
     }
     let mut out = recipe.clone();
@@ -348,11 +659,69 @@ pub fn upgrade_recipe(recipe: &mut Value) -> bool {
     true
 }
 
-/// Block and item ids vanilla renamed after 1.21.1, as its datafixers
-/// rename them in worlds (DataVersion 4541: the chain became the iron chain
-/// when copper chains came in). A data file naming the old id fails to load
-/// in 26.3: a recipe, a loot entry, a processor's block match.
-const RENAMED_IDS: [(&str, &str); 1] = [("minecraft:chain", "minecraft:iron_chain")];
+/// Block and item ids vanilla renamed, as its datafixers rename them in
+/// worlds: `grass` became `short_grass` in 1.20.3, the `sweeping`
+/// enchantment `sweeping_edge` in 1.20.5, and after 1.21.1 the chain
+/// became the iron chain when copper chains came in (DataVersion 4541).
+/// A data file naming the old id fails to load in 26.3: a recipe, a loot
+/// entry, a processor's block match.
+const RENAMED_IDS: [(&str, &str); 3] = [
+    ("minecraft:chain", "minecraft:iron_chain"),
+    ("minecraft:grass", "minecraft:short_grass"),
+    ("minecraft:sweeping", "minecraft:sweeping_edge"),
+];
+
+/// Forge's convention tags are NeoForge's `c:` tags under the old
+/// namespace: `#forge:ingots/iron` and `{"tag": "forge:ingots/iron"}`
+/// rewritten to `#c:` / `c:` in place, as the tag files themselves are
+/// migrated to `data/c/tags/`. How many references changed. A
+/// `forge:` type or condition is not a tag and stays.
+fn forge_tag_refs(v: &mut Value) -> usize {
+    match v {
+        Value::String(s) => match s.strip_prefix("#forge:") {
+            Some(path) => {
+                *s = format!("#c:{path}");
+                1
+            }
+            None => 0,
+        },
+        Value::Array(a) => a.iter_mut().map(forge_tag_refs).sum(),
+        Value::Object(o) => {
+            let mut changed = 0;
+            if let Some(Value::String(tag)) = o.get_mut("tag")
+                && let Some(path) = tag.strip_prefix("forge:")
+            {
+                *tag = format!("c:{path}");
+                changed += 1;
+            }
+            changed + o.values_mut().map(forge_tag_refs).sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+/// Worldgen number providers before 1.20.5 wrapped a constant as
+/// `{"type": "minecraft:constant", "value": n}`; 26.3 reads the bare
+/// number. Unwrapped in place, anywhere in a worldgen file; how many.
+fn unwrap_providers(v: &mut Value) -> usize {
+    match v {
+        Value::Array(a) => a.iter_mut().map(unwrap_providers).sum(),
+        Value::Object(o) => {
+            let constant = o.len() == 2
+                && o.get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.ends_with(":constant"))
+                && o.get("value").is_some_and(Value::is_number);
+            if constant {
+                let number = o.remove("value").unwrap_or_default();
+                *v = number;
+                return 1;
+            }
+            o.values_mut().map(unwrap_providers).sum()
+        }
+        _ => 0,
+    }
+}
 
 /// Every string of a data file that is a renamed id ([`RENAMED_IDS`]) set to
 /// the new one, in place; whether any was.
@@ -434,6 +803,17 @@ pub fn upgrade_advancement(v: &mut Value) -> bool {
     let mut changed = false;
     let criteria = v.get_mut("criteria").and_then(Value::as_object_mut);
     for c in criteria.into_iter().flat_map(|o| o.values_mut()) {
+        // Item predicates in any criterion take the components era's shape.
+        if let Some(conditions) = c.get_mut("conditions") {
+            if let Some(items) = conditions.get_mut("items").and_then(Value::as_array_mut) {
+                for item in items {
+                    changed |= upgrade_item_predicate(item);
+                }
+            }
+            if let Some(item) = conditions.get_mut("item") {
+                changed |= upgrade_item_predicate(item);
+            }
+        }
         let trigger = c.get("trigger").and_then(Value::as_str);
         if !matches!(trigger, Some("minecraft:enter_block" | "enter_block")) {
             continue;
@@ -449,17 +829,155 @@ pub fn upgrade_advancement(v: &mut Value) -> bool {
     changed
 }
 
-/// A 1.21.1 loot table in 26.3's shape, in place: `conditions` lists become
+/// An item predicate before 1.20.5 in the components era's shape, in
+/// place: `enchantments` / `potions` / `durability` / `nbt` fields become
+/// `predicates` sub-predicates, and a `tag` becomes the `items` tag it
+/// named. Whether it changed.
+fn upgrade_item_predicate(p: &mut Value) -> bool {
+    let Some(o) = p.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    let mut predicates = o
+        .get("predicates")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(Value::Array(list)) = o.remove("enchantments") {
+        let list: Vec<Value> = list
+            .into_iter()
+            .map(|mut e| {
+                if let Some(id) = e.as_object_mut().and_then(|e| e.remove("enchantment")) {
+                    e["enchantments"] = id;
+                }
+                e
+            })
+            .collect();
+        predicates.insert("minecraft:enchantments".into(), Value::Array(list));
+        changed = true;
+    }
+    if let Some(potions) = o.remove("potions") {
+        predicates.insert("minecraft:potion_contents".into(), potions);
+        changed = true;
+    }
+    if let Some(durability) = o.remove("durability") {
+        predicates.insert("minecraft:damage".into(), json!({"durability": durability}));
+        changed = true;
+    }
+    if let Some(nbt) = o.remove("nbt") {
+        predicates.insert("minecraft:custom_data".into(), nbt);
+        changed = true;
+    }
+    if !predicates.is_empty() {
+        o.insert("predicates".into(), Value::Object(predicates));
+    }
+    if let Some(tag) = o.remove("tag") {
+        if !o.contains_key("items")
+            && let Some(tag) = tag.as_str()
+        {
+            o.insert("items".into(), json!(format!("#{tag}")));
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// One loot function before 1.20.5 / 1.21 in 26.3's shape, in place:
+/// `set_nbt` becomes `set_components` (or `set_custom_data` when its tag
+/// has no components form), `looting_enchant` becomes
+/// `enchanted_count_increase` naming looting, `enchant_with_levels`'
+/// `treasure` becomes its `options` tag, and `copy_nbt`'s `killer`
+/// sources take their 1.21 names. Whether it changed.
+fn legacy_function(f: &mut Value) -> bool {
+    let Some(o) = f.as_object_mut() else {
+        return false;
+    };
+    let kind = o
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim_start_matches("minecraft:")
+        .to_owned();
+    match kind.as_str() {
+        "set_nbt" => {
+            let tag = o.remove("tag").unwrap_or_default();
+            match tag.as_str().and_then(nbt_to_components) {
+                Some(components) if components.as_object().is_some_and(|c| !c.is_empty()) => {
+                    o.insert("type".into(), json!("minecraft:set_components"));
+                    o.insert("components".into(), components);
+                }
+                _ => {
+                    o.insert("type".into(), json!("minecraft:set_custom_data"));
+                    o.insert("tag".into(), tag);
+                }
+            }
+            true
+        }
+        "looting_enchant" => {
+            o.insert("type".into(), json!("minecraft:enchanted_count_increase"));
+            o.entry("enchantment")
+                .or_insert_with(|| json!("minecraft:looting"));
+            true
+        }
+        "enchant_with_levels" => match o.remove("treasure") {
+            Some(Value::Bool(true)) => {
+                o.entry("options")
+                    .or_insert_with(|| json!("#minecraft:on_random_loot"));
+                true
+            }
+            Some(_) => true,
+            None => false,
+        },
+        "copy_nbt" => match o.get_mut("source") {
+            Some(Value::String(source)) => {
+                let renamed = match source.as_str() {
+                    "killer" => Some("attacker"),
+                    "killer_player" => Some("attacking_player"),
+                    _ => None,
+                };
+                renamed.map(|new| *source = new.to_owned()).is_some()
+            }
+            _ => false,
+        },
+        "set_attributes" => {
+            // 1.21 replaced a modifier's `name` + `uuid` with one `id`.
+            let mut changed = false;
+            for m in o
+                .get_mut("modifiers")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(m) = m.as_object_mut() {
+                    m.remove("uuid");
+                    if !m.contains_key("id")
+                        && let Some(name) = m.remove("name")
+                    {
+                        m.insert("id".into(), name);
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// A loot table in 26.3's shape, in place: `conditions` lists become
 /// one `condition` (`all_of` for several), `functions` become `modifier`,
 /// and conditions and functions name their kind in `type`. A tool match on
 /// silk touch alone, or on shears alone, becomes 26.3's
 /// `minecraft:tool/can_silk_touch` or `minecraft:tool/can_shear`. Number
 /// providers written as a bare `{min, max}` get their `type`
-/// ([`type_number`]).
-pub fn upgrade_loot(v: &mut Value) {
+/// ([`type_number`]). Functions, conditions and item predicates from
+/// before 1.20.5 / 1.21 are rewritten ([`legacy_function`],
+/// [`upgrade_condition`]); how many of those there were.
+pub fn upgrade_loot(v: &mut Value) -> usize {
     match v {
-        Value::Array(a) => a.iter_mut().for_each(upgrade_loot),
+        Value::Array(a) => a.iter_mut().map(upgrade_loot).sum(),
         Value::Object(o) => {
+            let mut legacy = 0;
             if let Some(Value::Array(pools)) = o.get_mut("pools") {
                 for pool in pools {
                     for key in ["rolls", "bonus_rolls"] {
@@ -470,28 +988,38 @@ pub fn upgrade_loot(v: &mut Value) {
                 }
             }
             if let Some(Value::Array(mut list)) = o.remove("conditions") {
-                list.iter_mut().for_each(upgrade_condition);
+                legacy += list.iter_mut().map(upgrade_condition).sum::<usize>();
                 let one = match <[Value; 1]>::try_from(list) {
                     Ok([c]) => c,
                     Err(list) => json!({"type": "minecraft:all_of", "terms": list}),
                 };
                 o.insert("condition".to_owned(), one);
+            } else if let Some(condition) = o.get_mut("condition") {
+                legacy += upgrade_condition(condition);
             }
             if let Some(Value::Array(mut list)) = o.remove("functions") {
                 for f in &mut list {
                     rename_kind(f, "function");
+                    legacy += usize::from(legacy_function(f));
                     type_function_numbers(f);
-                    upgrade_loot(f);
+                    legacy += upgrade_loot(f);
                 }
                 o.insert("modifier".to_owned(), Value::Array(list));
+            } else if let Some(Value::Array(list)) = o.get_mut("modifier") {
+                for f in list {
+                    rename_kind(f, "function");
+                    legacy += usize::from(legacy_function(f));
+                    type_function_numbers(f);
+                }
             }
             for (k, x) in o.iter_mut() {
                 if k != "condition" && k != "modifier" {
-                    upgrade_loot(x);
+                    legacy += upgrade_loot(x);
                 }
             }
+            legacy
         }
-        _ => {}
+        _ => 0,
     }
 }
 
@@ -586,19 +1114,36 @@ fn rename_kind(v: &mut Value, key: &str) {
     }
 }
 
-/// One 1.21.1 loot condition in 26.3's shape.
-fn upgrade_condition(c: &mut Value) {
+/// One loot condition in 26.3's shape; how many pre-1.21 forms it held
+/// (a `killer` entity, a legacy item predicate).
+fn upgrade_condition(c: &mut Value) -> usize {
     rename_kind(c, "condition");
+    let mut legacy = 0;
     if let Some(term) = c.get_mut("term") {
-        upgrade_condition(term);
+        legacy += upgrade_condition(term);
     }
     if let Some(Value::Array(terms)) = c.get_mut("terms") {
-        terms.iter_mut().for_each(upgrade_condition);
+        legacy += terms.iter_mut().map(upgrade_condition).sum::<usize>();
     }
-    if c["type"] == "minecraft:match_tool"
-        && let Some(named) = named_tool_condition(&c["predicate"])
-    {
-        *c = json!(named);
+    // 1.21 renamed the loot context's killer entities.
+    if let Some(Value::String(entity)) = c.get_mut("entity") {
+        let renamed = match entity.as_str() {
+            "killer" => Some("attacker"),
+            "killer_player" => Some("attacking_player"),
+            _ => None,
+        };
+        if let Some(new) = renamed {
+            *entity = new.to_owned();
+            legacy += 1;
+        }
+    }
+    if c["type"] == "minecraft:match_tool" {
+        if let Some(p) = c.get_mut("predicate") {
+            legacy += usize::from(upgrade_item_predicate(p));
+        }
+        if let Some(named) = named_tool_condition(&c["predicate"]) {
+            *c = json!(named);
+        }
     }
     match c["type"].as_str() {
         Some("minecraft:entity_properties") => {
@@ -615,6 +1160,7 @@ fn upgrade_condition(c: &mut Value) {
         }
         _ => {}
     }
+    legacy
 }
 
 /// The fields of a 1.21 entity predicate that are, in 26.3, sub-predicates
@@ -1042,9 +1588,15 @@ pub fn carry(
             Some(new) => (new, true),
             None => (name, false),
         };
+        // Forge's convention tags and biome modifiers sit where the game
+        // does not look (`data/forge/...`): they move to the convention
+        // namespace and the mod's own. A target the jar already holds
+        // blocks the move, and the Forge copy stays outside.
+        let (name, migrated) = migrate_forge_name(&name, id, &present);
         let Some(keep) = place(&name, &owned) else {
             continue;
         };
+        let keep = keep && migrated != Migrated::Blocked;
         // `..` or an empty part escapes on every platform; `\` or `:` (a drive or
         // a separator) escapes on Windows.
         if name.split('/').any(|p| p == ".." || p.is_empty()) || name.contains(['\\', ':']) {
@@ -1060,11 +1612,40 @@ pub fn carry(
         } else {
             None
         };
-        let off = keep && recipe_off(&name, &bytes, facts, loaded);
-        if off {
-            report.recipes_off.push(name.clone());
+        // Files the carry deliberately leaves out, each counted where the
+        // report says why: conditions that do not pass, recipe NBT with no
+        // components form, biome and loot modifiers the game does not read.
+        let drop = if keep && unreadable.is_none() {
+            drop_reason(&name, &bytes, facts, loaded)
+        } else {
+            None
+        };
+        match drop {
+            Some(Drop::ConditionsOff) => {
+                if split(&name).is_some_and(|(_, _, rel)| rel.starts_with("recipe/")) {
+                    report.recipes_off.push(name.clone());
+                } else {
+                    report.conditions_off.push(name.clone());
+                }
+            }
+            Some(Drop::RecipeNbt) => {
+                if serde_json::from_slice::<Value>(&bytes).is_ok_and(|r| result_before_1_20_5(&r)) {
+                    report.recipes_old_result += 1;
+                }
+                report.recipes_nbt_dropped.push(name.clone());
+            }
+            Some(Drop::BiomeModifier) => report.biome_modifiers_left.push(name.clone()),
+            Some(Drop::LootModifier) => report.loot_modifiers_left.push(name.clone()),
+            None => {}
         }
-        let keep = keep && unreadable.is_none() && !off;
+        let keep = keep && unreadable.is_none() && drop.is_none();
+        if keep {
+            match migrated {
+                Migrated::ForgeTag => report.forge_tags_migrated += 1,
+                Migrated::BiomeModifier => report.biome_modifiers_carried += 1,
+                Migrated::No | Migrated::Blocked => {}
+            }
+        }
         if let Some(why) = unreadable {
             report.unreadable.insert(name.clone(), why);
         }
@@ -1096,31 +1677,55 @@ pub fn carry(
             {
                 bytes = serde_json::to_vec_pretty(&model).unwrap_or(bytes);
             }
+            // Every data file: Forge tag references become `c:` ones,
+            // renamed vanilla ids their new names, and load conditions
+            // that passed (the rest were left out above) are stripped.
+            // Lithostitched modifiers keep theirs: their reader evaluates
+            // them itself.
+            if name.starts_with("data/")
+                && name.ends_with(".json")
+                && !rel.starts_with("lithostitched/")
+                && let Ok(mut v) = serde_json::from_slice::<Value>(&bytes)
+            {
+                let refs = forge_tag_refs(&mut v);
+                report.forge_tag_refs_rewritten += refs;
+                let mut changed = refs > 0;
+                if renamed_ids(&mut v) {
+                    report.ids_renamed += 1;
+                    changed = true;
+                }
+                if let Some(o) = v.as_object_mut() {
+                    let conditions = o.remove("neoforge:conditions").is_some()
+                        | o.remove("forge:conditions").is_some();
+                    if conditions {
+                        report.conditions_stripped += 1;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    bytes = serde_json::to_vec_pretty(&v).unwrap_or(bytes);
+                }
+            }
             if let Some(file) = rel
                 .strip_prefix("recipe/")
                 .filter(|_| name.starts_with("data/"))
             {
                 if let Ok(mut recipe) = serde_json::from_slice::<Value>(&bytes) {
                     tags_used(&recipe, &mut convention);
-                    let renamed = renamed_ids(&mut recipe);
-                    // Kept, so its conditions passed (`recipe_off`): 26.3 has no use for them.
-                    if recipe["type"]
-                        .as_str()
-                        .is_some_and(|t| t.starts_with("minecraft:"))
-                    {
-                        recipe
-                            .as_object_mut()
-                            .map(|o| o.remove("neoforge:conditions"));
+                    // A result from before 1.20.5 takes its new form
+                    // whatever the recipe type; one that cannot was left
+                    // out above (`Drop::RecipeNbt`).
+                    let result = upgrade_old_result(&mut recipe).unwrap_or(false);
+                    if result {
+                        report.recipes_result_upgraded += 1;
                     }
-                    let old_result = result_before_1_20_5(&recipe);
-                    let upgraded = !old_result && upgrade_recipe(&mut recipe);
+                    let upgraded = upgrade_recipe(&mut recipe);
                     if upgraded {
                         report.recipes_upgraded += 1;
                     } else {
-                        report.recipes_old_result += usize::from(old_result);
                         report.recipes_kept.push(file.to_owned());
                     }
-                    if upgraded || renamed {
+                    if upgraded || result {
                         bytes = serde_json::to_vec_pretty(&recipe).unwrap_or(bytes);
                     }
                 }
@@ -1145,8 +1750,11 @@ pub fn carry(
                         &mut v,
                         &mut types.rule_tests_carried,
                     );
-                    let mut changed =
-                        crate::worldgen::upgrade(kind, &mut v, types, &set_tags) || carried;
+                    let unwrapped = unwrap_providers(&mut v);
+                    report.worldgen_providers_unwrapped += unwrapped;
+                    let mut changed = crate::worldgen::upgrade(kind, &mut v, types, &set_tags)
+                        || carried
+                        || unwrapped > 0;
                     if kind == "structure" {
                         let path = rel.trim_start_matches("worldgen/structure/");
                         let structure = format!("{ns}:{}", path.trim_end_matches(".json"));
@@ -1224,8 +1832,7 @@ pub fn carry(
                 }
                 if let Ok(mut table) = serde_json::from_slice::<Value>(&bytes) {
                     let before = table.clone();
-                    upgrade_loot(&mut table);
-                    renamed_ids(&mut table);
+                    report.loot_legacy_upgraded += upgrade_loot(&mut table);
                     if table != before {
                         report.loot_tables_upgraded += 1;
                         bytes = serde_json::to_vec_pretty(&table).unwrap_or(bytes);
@@ -1529,41 +2136,148 @@ pub fn carry(
     Ok(report)
 }
 
-/// A recipe of the mod's whose `neoforge:conditions` fail, so NeoForge never loads it: with the
-/// oracle, one it didn't load (a mod's own conditions, such as config flags, are only known
-/// there); without, NeoForge's own conditions read as the pack ports mods along.
-fn recipe_off(
+/// Where a Forge-era file moves so the game reads it.
+#[derive(Debug, PartialEq)]
+enum Migrated {
+    No,
+    /// `data/forge/tags/...` to `data/c/tags/...`.
+    ForgeTag,
+    /// `data/forge/biome_modifier/...` under the mod's own namespace.
+    BiomeModifier,
+    /// The target is already in the jar: the Forge copy stays outside.
+    Blocked,
+}
+
+fn migrate_forge_name(name: &str, id: &str, present: &BTreeSet<&str>) -> (String, Migrated) {
+    if let Some(rest) = name.strip_prefix("data/forge/tags/") {
+        let target = format!("data/c/tags/{rest}");
+        let target = renamed_in_1_21(&target).unwrap_or(target);
+        return if present.contains(target.as_str()) {
+            (name.to_owned(), Migrated::Blocked)
+        } else {
+            (target, Migrated::ForgeTag)
+        };
+    }
+    if let Some(rest) = name.strip_prefix("data/forge/biome_modifier/") {
+        let target = format!("data/{id}/forge/biome_modifier/{rest}");
+        return if present.contains(target.as_str()) {
+            (name.to_owned(), Migrated::Blocked)
+        } else {
+            (target, Migrated::BiomeModifier)
+        };
+    }
+    (name.to_owned(), Migrated::No)
+}
+
+/// Why a file is deliberately left in `outside/`, each counted in the
+/// report under its own name.
+#[derive(Debug, PartialEq)]
+enum Drop {
+    /// Its load conditions do not pass, so the loader never loads it.
+    ConditionsOff,
+    /// A recipe whose result or ingredient NBT has no components form.
+    RecipeNbt,
+    /// A biome modifier of a type, or with a `biomes` filter, the game
+    /// does not read.
+    BiomeModifier,
+    /// A Forge loot modifier, which the game does not read.
+    LootModifier,
+}
+
+/// Whether a data file is left out ([`Drop`]). Load conditions
+/// (`neoforge:conditions`, Forge's `forge:conditions`) are read as the
+/// pack ports mods along; for a recipe with the oracle, one it didn't
+/// load is off (a mod's own conditions, such as config flags, are only
+/// known there). Lithostitched modifiers keep their conditions for
+/// their own reader.
+fn drop_reason(
     name: &str,
     bytes: &[u8],
     facts: Option<&Facts>,
     loaded: &dyn Fn(&str) -> bool,
-) -> bool {
+) -> Option<Drop> {
     let Some(("data", ns, rest)) = split(name) else {
-        return false;
+        return None;
     };
-    let Some(path) = rest
-        .strip_prefix("recipe/")
-        .and_then(|r| r.strip_suffix(".json"))
-    else {
-        return false;
-    };
-    let Ok(recipe) = serde_json::from_slice::<Value>(bytes) else {
-        return false;
-    };
-    if recipe.get("neoforge:conditions").is_none() {
-        return false;
+    if !name.ends_with(".json") {
+        return None;
     }
-    let prefix = format!("{ns}:");
-    let ran = |f: &&Facts| {
-        f.recipes
-            .range(prefix.clone()..)
-            .next()
-            .is_some_and(|(k, _)| k.starts_with(&prefix))
-    };
-    match facts.filter(ran) {
-        Some(f) => !f.recipes.contains_key(&format!("{prefix}{path}")),
-        None => !crate::lithostitched::conditions_pass(&recipe, loaded),
+    let loot_modifier = [
+        "loot_modifiers/",
+        "forge/loot_modifiers/",
+        "neoforge/loot_modifiers/",
+    ]
+    .iter()
+    .any(|folder| rest.starts_with(folder));
+    if loot_modifier {
+        return Some(Drop::LootModifier);
     }
+    let Ok(mut value) = serde_json::from_slice::<Value>(bytes) else {
+        return None;
+    };
+    let biome_modifier = ["forge/biome_modifier/", "neoforge/biome_modifier/"]
+        .iter()
+        .any(|folder| rest.starts_with(folder));
+    if biome_modifier {
+        let kind = value["type"]
+            .as_str()
+            .map(|t| {
+                t.strip_prefix("neoforge:")
+                    .or_else(|| t.strip_prefix("forge:"))
+                    .unwrap_or(t)
+            })
+            .unwrap_or_default();
+        let known = matches!(
+            kind,
+            "add_features"
+                | "remove_features"
+                | "add_spawns"
+                | "remove_spawns"
+                | "add_spawn_costs"
+                | "remove_spawn_costs"
+                | "add_carvers"
+                | "remove_carvers"
+                | "none"
+        );
+        let biomes = match &value["biomes"] {
+            Value::String(_) => true,
+            Value::Array(list) => list.iter().all(Value::is_string),
+            _ => false,
+        };
+        if !known || !biomes {
+            return Some(Drop::BiomeModifier);
+        }
+    }
+    let conditions =
+        value.get("neoforge:conditions").is_some() || value.get("forge:conditions").is_some();
+    if conditions && !rest.starts_with("lithostitched/") {
+        let recipe = rest
+            .strip_prefix("recipe/")
+            .and_then(|r| r.strip_suffix(".json"));
+        let off = match recipe {
+            Some(path) => {
+                let prefix = format!("{ns}:");
+                let ran = |f: &&Facts| {
+                    f.recipes
+                        .range(prefix.clone()..)
+                        .next()
+                        .is_some_and(|(k, _)| k.starts_with(&prefix))
+                };
+                match facts.filter(ran) {
+                    Some(f) => !f.recipes.contains_key(&format!("{prefix}{path}")),
+                    None => !crate::lithostitched::conditions_pass(&value, loaded),
+                }
+            }
+            None => !crate::lithostitched::conditions_pass(&value, loaded),
+        };
+        if off {
+            return Some(Drop::ConditionsOff);
+        }
+    }
+    if rest.starts_with("recipe/") && upgrade_old_result(&mut value).is_err() {
+        return Some(Drop::RecipeNbt);
+    }
+    None
 }
 
 /// The item a recipe makes: `result.id` (1.21 and later), `result.item` or a bare id.
@@ -1964,8 +2678,8 @@ mod tests {
 
     /// A jar made for 1.20 or older names its data folders as before 1.21 (`recipes/`,
     /// `loot_tables/`, `tags/blocks/`), which 26.3 does not read. The carry moves them to
-    /// 1.21's names. Their JSON stays 1.20's (a recipe result naming `item`, which 26.3
-    /// skips), so the report counts the mod as partial and says why.
+    /// 1.21's names and upgrades their JSON from 1.20's; the report still counts the
+    /// mod as partial, since what needs its code does not run.
     #[test]
     fn a_jar_made_for_1_20_is_carried_under_1_21_folder_names_as_partial() {
         use crate::{
@@ -2029,14 +2743,20 @@ mod tests {
         };
         assert_eq!(pickaxe("block"), tag_1_21);
         assert_eq!(pickaxe("blocks"), tag_1_20);
-        // The 1.20 result is kept as it was, not counted as upgraded.
-        assert_eq!(report.recipes_upgraded, 1);
-        assert_eq!(report.recipes_kept, ["stone.json"]);
-        assert_eq!(report.recipes_old_result, 1);
+        // The 1.20 result is upgraded with the recipe: `item` becomes `id`.
+        assert_eq!(report.recipes_upgraded, 2);
+        assert_eq!(report.recipes_result_upgraded, 1);
+        assert!(report.recipes_kept.is_empty(), "{:?}", report.recipes_kept);
+        assert_eq!(report.recipes_old_result, 0);
         let stone: Value =
             serde_json::from_slice(&fs::read(carried.join("example/recipe/stone.json")).unwrap())
                 .unwrap();
-        assert_eq!(stone, serde_json::from_slice::<Value>(old_recipe).unwrap());
+        assert_eq!(
+            stone,
+            json!({"type": "minecraft:crafting_shapeless",
+                   "ingredients": ["minecraft:stone"],
+                   "result": {"id": "example:stone"}})
+        );
 
         let records = [Record {
             key: "example".into(),
@@ -2060,19 +2780,21 @@ mod tests {
         assert!(row.reason.contains("1.20 or older"), "{}", row.reason);
         assert!(!row.reason.contains("  "), "{}", row.reason);
         assert!(
-            row.reason
-                .contains("(1 recipe result names `item`, which 26.3 skips; NBT"),
+            row.reason.contains("(what needs its code does not run)"),
             "{}",
             row.reason
         );
         let s = report::summary(&rows);
         assert_eq!((s.needing, s.carried, s.partial, s.later), (1, 1, 1, 0));
 
-        // The recipe count is left out when no result names `item`, and plural past one.
+        // The dropped count is left out when none dropped, and plural past one.
         let report_file = out.join("carry-report.json");
         let carried_report: Value =
             serde_json::from_slice(&fs::read(&report_file).unwrap()).unwrap();
-        for (n, says) in [(0, "(NBT in loot"), (2, "(2 recipe results name `item`")] {
+        for (n, says) in [
+            (0, "(what needs its code"),
+            (2, "(2 recipe results could not be upgraded"),
+        ] {
             let mut c = carried_report.clone();
             c["recipes_old_result"] = json!(n);
             fs::write(&report_file, serde_json::to_vec(&c).unwrap()).unwrap();
@@ -2117,6 +2839,166 @@ mod tests {
         };
         assert_eq!(tag("item"), current);
         assert_eq!(tag("items"), stale);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A 1.20.1 Forge jar's data upgraded on the way in: result NBT to
+    /// components, `forge:conditions` read and stripped, `data/forge/tags`
+    /// migrated to `c:` with its references, legacy loot functions and
+    /// conditions rewritten, biome modifiers moved under the mod, loot
+    /// modifiers and unconvertible recipe NBT left out and counted.
+    #[test]
+    fn a_1_20_1_forge_jar_is_upgraded_as_it_carries() {
+        let dir = temp_dir("forge1201");
+        let jar = dir.join("old.jar");
+        write_jar(
+            &jar,
+            &[
+                (
+                    "assets/example/blockstates/stone.json",
+                    br#"{"variants":{"":{"model":"example:block/stone"}}}"#,
+                ),
+                // Result NBT with the keys vanilla's datafixer maps.
+                (
+                    "data/example/recipes/named.json",
+                    br#"{"type":"minecraft:crafting_shapeless","ingredients":[{"tag":"forge:ingots/iron"}],"result":{"item":"example:stone","count":2,"nbt":"{display:{Name:'{\"text\":\"Old\"}'},Damage:3,Enchantments:[{id:\"minecraft:sharpness\",lvl:2s}],custom:1b}"}}"#,
+                ),
+                // Conditions that pass are stripped; ones that fail drop the file.
+                (
+                    "data/example/recipes/on.json",
+                    br#"{"type":"minecraft:crafting_shapeless","forge:conditions":[{"type":"forge:mod_loaded","modid":"minecraft"}],"ingredients":[{"item":"minecraft:stone"}],"result":{"item":"example:stone"}}"#,
+                ),
+                (
+                    "data/example/recipes/off.json",
+                    br#"{"type":"minecraft:crafting_shapeless","forge:conditions":[{"type":"forge:mod_loaded","modid":"absent"}],"ingredients":[{"item":"minecraft:stone"}],"result":{"item":"example:stone"}}"#,
+                ),
+                // NBT that does not parse: left out, counted, never a white product.
+                (
+                    "data/example/recipes/broken.json",
+                    br#"{"type":"minecraft:crafting_shapeless","ingredients":[{"item":"minecraft:stone"}],"result":{"item":"example:stone","nbt":"{oops"}}"#,
+                ),
+                // A vanilla recipe whose ingredient matches on NBT: no 26.3 form.
+                (
+                    "data/example/recipes/nbt_ingredient.json",
+                    br#"{"type":"minecraft:crafting_shapeless","ingredients":[{"type":"forge:nbt","item":"minecraft:stone","nbt":"{}"}],"result":{"item":"example:stone"}}"#,
+                ),
+                (
+                    "data/forge/tags/items/ingots/iron.json",
+                    br##"{"values":["minecraft:iron_ingot","#forge:ingots/iron"]}"##,
+                ),
+                (
+                    "data/example/loot_tables/blocks/stone.json",
+                    br#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"example:stone","functions":[{"function":"minecraft:set_nbt","tag":"{Damage:1}"},{"function":"minecraft:looting_enchant","count":{"min":0,"max":1}}],"conditions":[{"condition":"minecraft:entity_properties","entity":"killer","predicate":{}},{"condition":"minecraft:match_tool","predicate":{"enchantments":[{"enchantment":"minecraft:silk_touch","levels":{"min":1}}]}}]}]}]}"#,
+                ),
+                (
+                    "data/forge/biome_modifier/ore.json",
+                    br##"{"type":"forge:add_features","biomes":"#minecraft:is_overworld","features":"example:ore","step":"underground_ores"}"##,
+                ),
+                (
+                    "data/example/forge/biome_modifier/custom.json",
+                    br#"{"type":"forge:add_features","biomes":{"type":"example:filter"},"features":"example:ore","step":"underground_ores"}"#,
+                ),
+                (
+                    "data/example/loot_modifiers/extra.json",
+                    br#"{"type":"example:add_item"}"#,
+                ),
+                (
+                    "data/example/worldgen/configured_feature/ore.json",
+                    br#"{"type":"minecraft:ore","config":{"size":{"type":"minecraft:constant","value":8}}}"#,
+                ),
+            ],
+        );
+        let out = dir.join("out");
+        // Only this mod and vanilla are loaded, so the absent-mod condition fails.
+        let info = crate::jar::JarInfo {
+            mod_id: "example".into(),
+            ..Default::default()
+        };
+        let pack = Pack {
+            loaded: &|m| m == "minecraft" || m == "example",
+            mods: &|_| false,
+        };
+        let report = carry(&jar, &info, &out, None, &|_| true, &pack, &BTreeMap::new()).unwrap();
+        let carried = out.join("carry/data");
+        let read = |path: &str| -> Value {
+            serde_json::from_slice(&fs::read(carried.join(path)).unwrap()).unwrap()
+        };
+        let named = read("example/recipe/named.json");
+        assert_eq!(named["ingredients"], json!(["#c:ingots/iron"]));
+        assert_eq!(named["result"]["id"], "example:stone");
+        assert_eq!(
+            named["result"]["components"],
+            json!({
+                "minecraft:custom_name": {"text": "Old"},
+                "minecraft:damage": 3,
+                "minecraft:enchantments": {"levels": {"minecraft:sharpness": 2}},
+                "minecraft:custom_data": {"custom": 1},
+            })
+        );
+        assert_eq!(report.recipes_result_upgraded, 2);
+        let on = read("example/recipe/on.json");
+        assert!(on.get("forge:conditions").is_none(), "{on}");
+        assert_eq!(report.conditions_stripped, 1);
+        assert_eq!(report.recipes_off, ["data/example/recipe/off.json"]);
+        assert!(!carried.join("example/recipe/off.json").exists());
+        assert_eq!(
+            report.recipes_nbt_dropped,
+            [
+                "data/example/recipe/broken.json",
+                "data/example/recipe/nbt_ingredient.json"
+            ]
+        );
+        assert_eq!(report.recipes_old_result, 2);
+        assert!(!carried.join("example/recipe/broken.json").exists());
+        // The convention tag migrated, its self-reference rewritten too.
+        assert_eq!(
+            read("c/tags/item/ingots/iron.json"),
+            json!({"values": ["minecraft:iron_ingot", "#c:ingots/iron"]})
+        );
+        assert_eq!(report.forge_tags_migrated, 1);
+        assert_eq!(report.forge_tag_refs_rewritten, 2);
+        // Legacy loot: set_nbt to components, looting renamed, killer
+        // renamed, the silk-touch predicate in its new shape (and then
+        // the named condition).
+        let loot = read("example/loot_table/blocks/stone.json");
+        let entry = &loot["pools"][0]["entries"][0];
+        assert_eq!(
+            entry["modifier"][0],
+            json!({"type": "minecraft:set_components",
+                   "components": {"minecraft:damage": 1}})
+        );
+        assert_eq!(
+            entry["modifier"][1]["type"],
+            "minecraft:enchanted_count_increase"
+        );
+        assert_eq!(entry["modifier"][1]["enchantment"], "minecraft:looting");
+        assert_eq!(entry["condition"]["terms"][0]["entity"], "attacker");
+        assert_eq!(
+            entry["condition"]["terms"][1],
+            json!("minecraft:tool/can_silk_touch")
+        );
+        assert_eq!(report.loot_legacy_upgraded, 4);
+        // Biome modifiers: Forge's moved under the mod, the custom-filter
+        // one left out and counted; loot modifiers likewise.
+        assert!(
+            carried
+                .join("example/forge/biome_modifier/ore.json")
+                .exists()
+        );
+        assert_eq!(report.biome_modifiers_carried, 1);
+        assert_eq!(
+            report.biome_modifiers_left,
+            ["data/example/forge/biome_modifier/custom.json"]
+        );
+        assert_eq!(
+            report.loot_modifiers_left,
+            ["data/example/loot_modifiers/extra.json"]
+        );
+        // The wrapped constant provider is the bare number (the worldgen
+        // upgrade then unwraps the feature's config around it).
+        let ore = read("example/worldgen/configured_feature/ore.json");
+        assert!(ore.to_string().contains("\"size\":8"), "{ore}");
+        assert_eq!(report.worldgen_providers_unwrapped, 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 

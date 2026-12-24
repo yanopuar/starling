@@ -6,6 +6,7 @@
 //! packs, a mod's saved settings) are copied in once, when it is installed.
 use super::{Index, fetch, index, install_version, local, newest};
 use crate::ha_launcher::browser::{FileRef, java};
+use crate::ha_launcher::trf;
 use horizon_mod_package::{index as idx, modpack::Modpack};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -79,11 +80,19 @@ fn install_in(
     dir: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Installed, String> {
-    let p = index
-        .project(id)
-        .ok_or_else(|| format!("{id} isn't in Horizon's registry."))?;
+    let p = index.project(id).ok_or_else(|| {
+        trf(
+            "starling.launcher.mods.horizon.not_in_registry",
+            "%s isn't in Horizon's registry.",
+            &[&id],
+        )
+    })?;
     if p.kind != idx::Kind::Modpack {
-        return Err(format!("{} is a {}, not a modpack.", p.name, p.kind.name()));
+        return Err(trf(
+            "starling.launcher.mods.horizon.not_a_modpack",
+            "%s is a %s, not a modpack.",
+            &[&p.name, &p.kind.name()],
+        ));
     }
     let v = newest(index, p, None)?;
     let work = dir.join(&p.id);
@@ -128,9 +137,10 @@ fn install_version_in(
             .project(&m.id)
             .and_then(|mp| Some((mp, mp.versions.iter().find(|w| w.version == m.version)?)));
         let Some((mp, mv)) = found.filter(|(_, mv)| mv.file.sha256 == m.sha256) else {
-            return Err(format!(
-                "{} needs {} {}, which isn't in the registry.",
-                p.name, m.id, m.version
+            return Err(trf(
+                "starling.launcher.mods.horizon.pack_needs_missing",
+                "%s needs %s %s, which isn't in the registry.",
+                &[&p.name, &m.id, &m.version],
             ));
         };
         install_version(index, local, mp, mv, &home, progress)?;
@@ -161,7 +171,11 @@ fn install_version_in(
 /// options.txt copied in when the pack brings none), its taken-down mods turned off first.
 pub fn apply(cmd: &mut Command, work: &Path) -> Result<(), String> {
     if !is_pack(work) {
-        return Err(format!("{} is not an installed modpack.", work.display()));
+        return Err(trf(
+            "starling.launcher.mods.horizon.not_installed_modpack",
+            "%s is not an installed modpack.",
+            &[&work.display()],
+        ));
     }
     let home = home(work);
     fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
@@ -178,7 +192,11 @@ pub fn apply(cmd: &mut Command, work: &Path) -> Result<(), String> {
 /// Removes an installed pack: its mods and the profile's saves.
 pub fn remove(work: &Path) -> Result<(), String> {
     if work.parent() != Some(packs_dir().as_path()) || !is_pack(work) {
-        return Err(format!("{} is not an installed modpack.", work.display()));
+        return Err(trf(
+            "starling.launcher.mods.horizon.not_installed_modpack",
+            "%s is not an installed modpack.",
+            &[&work.display()],
+        ));
     }
     fs::remove_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))
 }

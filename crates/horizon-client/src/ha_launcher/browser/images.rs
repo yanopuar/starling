@@ -4,6 +4,7 @@
 //! GIF), scaled down and stored as a PNG the UI draws; the cache is kept under [`MAX_CACHE`] by
 //! dropping the oldest files. After [`FRESH`] an image is asked for again with its server's
 //! validators (`If-None-Match`, `If-Modified-Since`): unchanged, it costs one small answer.
+use crate::ha_launcher::{tr, trf};
 use sha1::{Digest, Sha1};
 use std::fs;
 use std::io::Read;
@@ -40,12 +41,18 @@ fn dir(home: &Path) -> PathBuf {
 }
 
 /// Why `url` is never fetched.
-pub fn refuse(url: &str) -> Option<&'static str> {
+pub fn refuse(url: &str) -> Option<String> {
     if !HOSTS.iter().any(|h| url.starts_with(h)) {
-        return Some("not on Modrinth's or CurseForge's image servers over HTTPS");
+        return Some(tr(
+            "starling.launcher.mods.images.untrusted_host",
+            "not on Modrinth's or CurseForge's image servers over HTTPS",
+        ));
     }
     if url.len() > 2048 || url.contains(char::is_whitespace) {
-        return Some("not a plain URL");
+        return Some(tr(
+            "starling.launcher.mods.images.not_plain_url",
+            "not a plain URL",
+        ));
     }
     None
 }
@@ -123,7 +130,11 @@ pub fn fetch(home: &Path, url: &str, size: u32) -> Result<PathBuf, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| format!("{url}: {e}"))?;
     if bytes.len() as u64 > MAX_DOWNLOAD {
-        return Err(format!("{url}: larger than {} MB", MAX_DOWNLOAD >> 20));
+        return Err(trf(
+            "starling.launcher.mods.images.larger_than_mb",
+            "%s: larger than %s MB",
+            &[&url, &(MAX_DOWNLOAD >> 20)],
+        ));
     }
     let stored = store(home, url, size, &bytes)?;
     let _ = fs::write(validators(&stored), tags);

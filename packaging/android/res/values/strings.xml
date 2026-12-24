@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- User-visible text that used to be hardcoded in the Java layer (java/); the
+     Simplified Chinese wording is in values-zh-rCN/strings.xml. -->
+<resources>
+    <!-- LauncherActivity: handing an opened or shared file to the game, and the restart screen. -->
+    <string name="launcher_handing_file">Handing the file to Starling...</string>
+    <string name="launcher_restarting">Starting Starling again…</string>
+    <string name="launcher_title">STARLING</string>
+    <string name="launcher_subtitle">RUST EDITION  •  ANDROID LAUNCHER</string>
+
+    <!-- HorizonImport: the foreground-work line and the toasts that end an import. -->
+    <string name="horizon_import_working">Bringing your worlds over from Horizon Android</string>
+    <string name="horizon_import_wrong_folder">That is not Horizon Android\'s folder: pick Horizon in the list of places</string>
+    <string name="horizon_import_read_failed">Could not read Horizon Android\'s files: close Horizon Android, then try again</string>
+    <string name="horizon_import_empty">Horizon Android has no worlds or resource packs there</string>
+
+    <!-- NativeMods: the notice the game shows when a build with native mods is set aside. -->
+    <string name="native_mods_set_aside_closed">The build with native mods closed twice before it showed, so Starling started without it.</string>
+    <string name="native_mods_set_aside_load_failed">The build with native mods could not be loaded (%1$s), so Starling started without it.</string>
+
+    <!-- WorkService: the foreground-work notification. -->
+    <string name="work_channel_name">Starling at work</string>
+    <string name="work_notification_title">Starling</string>
+    <string name="work_notification_default">Starling is working</string>
+
+    <!-- StarlingActivity: sharing a diagnostic report, a native mod's permission ask, and the
+         player's own build server for native mods. -->
+    <string name="share_diagnostic_report_label">diagnostic report</string>
+    <string name="mod_permission_title">A native mod needs a permission</string>
+    <string name="mod_permission_microphone">the microphone</string>
+    <string name="mod_permission_wants_one">%1$s wants %2$s.</string>
+    <string name="mod_permission_wants_many">%1$s want %2$s.</string>
+    <string name="mod_names_separator">", "</string>
+    <string name="mod_names_last_separator">" and "</string>
+    <string name="mod_permission_message">%1$s\n\nAndroid asks you next. You can change it later in the app\'s settings.</string>
+    <string name="button_continue">Continue</string>
+    <string name="button_not_now">Not now</string>
+    <string name="button_cancel">Cancel</string>
+    <string name="build_server_title">Build server</string>
+    <string name="build_server_warning">WE TAKE NO RESPONSIBILITY FOR OTHER BUILD SERVERS</string>
+    <string name="build_server_message">The game another server sends back runs inside Starling with full access, including your worlds and your signed-in account. Only use a server you run yourself or fully trust. Your native mods are the only files sent to it.</string>
+    <string name="build_server_use_this">Use this server</string>
+    <string name="build_server_use_starlings">Use Starling\'s</string>
+    <string name="build_server_invalid_address">That is not an https:// address. Nothing changed.</string>
+
+    <!-- UpdateProvider: the downloaded update is only ever read by the installer. -->
+    <string name="provider_read_only">Read-only provider</string>
+</resources>

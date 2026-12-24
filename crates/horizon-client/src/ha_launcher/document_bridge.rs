@@ -1,5 +1,6 @@
 //! NativeActivity loads its library with dlopen, outside the Java class loader.
 //! Bind the result callback explicitly instead of relying on JNI symbol discovery.
+use super::tr;
 use jni::{
     JNIEnv, NativeMethod,
     objects::{JObject, JString},
@@ -52,9 +53,21 @@ pub fn open(
         }.unwrap_or_else(|| fallback.into());
         let mode = JObject::from(env.new_string("r")?);
         let fd = env.call_method(&resolver, "openFileDescriptor", "(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;", &[JValue::Object(&uri), JValue::Object(&mode)])?.l()?;
-        if fd.is_null() { return Err("Document provider returned no file".into()); }
+        if fd.is_null() {
+            return Err(tr(
+                "starling.launcher.catalog.files.provider_no_file",
+                "Document provider returned no file",
+            )
+            .into());
+        }
         let raw = env.call_method(&fd, "detachFd", "()I", &[])?.i()?;
-        if raw < 0 { return Err("Document provider returned an invalid descriptor".into()); }
+        if raw < 0 {
+            return Err(tr(
+                "starling.launcher.catalog.files.provider_invalid_descriptor",
+                "Document provider returned an invalid descriptor",
+            )
+            .into());
+        }
         // detachFd transferred ownership to Rust.
         let file = unsafe { std::fs::File::from_raw_fd(raw) };
         env.call_method(&fd, "close", "()V", &[])?;

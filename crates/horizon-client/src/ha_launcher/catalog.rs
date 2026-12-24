@@ -1,4 +1,5 @@
 //! Mobile launcher state. Browser operations reuse the desktop backend unchanged.
+use super::{tr, trf};
 use crate::ha_launcher::browser::{self, Kind, Project, Query, Source, installed::Installed};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -68,11 +69,20 @@ pub enum RendererMode {
     VulkanCompatibility,
 }
 impl RendererMode {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Vulkan => "Vulkan / GPU batching",
-            Self::OpenGl => "OpenGL ES / experimental",
-            Self::VulkanCompatibility => "Vulkan / compatibility",
+            Self::Vulkan => tr(
+                "starling.launcher.settings.renderer.vulkan_batching",
+                "Vulkan / GPU batching",
+            ),
+            Self::OpenGl => tr(
+                "starling.launcher.settings.renderer.opengl_experimental",
+                "OpenGL ES / experimental",
+            ),
+            Self::VulkanCompatibility => tr(
+                "starling.launcher.settings.renderer.vulkan_compatibility",
+                "Vulkan / compatibility",
+            ),
         }
     }
 }
@@ -177,13 +187,28 @@ impl Orientation {
         Self::ReversePortrait,
         Self::Auto,
     ];
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Landscape => "Landscape (sensor)",
-            Self::Portrait => "Portrait (sensor)",
-            Self::ReverseLandscape => "Landscape (reversed)",
-            Self::ReversePortrait => "Portrait (reversed)",
-            Self::Auto => "Automatic rotation",
+            Self::Landscape => tr(
+                "starling.launcher.settings.orientation.landscape_sensor",
+                "Landscape (sensor)",
+            ),
+            Self::Portrait => tr(
+                "starling.launcher.settings.orientation.portrait_sensor",
+                "Portrait (sensor)",
+            ),
+            Self::ReverseLandscape => tr(
+                "starling.launcher.settings.orientation.landscape_reversed",
+                "Landscape (reversed)",
+            ),
+            Self::ReversePortrait => tr(
+                "starling.launcher.settings.orientation.portrait_reversed",
+                "Portrait (reversed)",
+            ),
+            Self::Auto => tr(
+                "starling.launcher.settings.orientation.automatic",
+                "Automatic rotation",
+            ),
         }
     }
     pub fn android_value(self) -> i32 {
@@ -308,20 +333,35 @@ impl Config {
         let year = if m <= 2 { y + 1 } else { y };
         self.last_name_changed = format!("{year:04}-{m:02}-{d:02} at {hh:02}:{mm:02} UTC");
     }
-    pub fn last_name_changed_label(&self) -> &str {
+    pub fn last_name_changed_label(&self) -> String {
         if self.last_name_changed.trim().is_empty() {
-            "Default profile (Never changed)"
+            tr(
+                "starling.launcher.catalog.profile.default_never_changed",
+                "Default profile (Never changed)",
+            )
         } else {
-            &self.last_name_changed
+            self.last_name_changed.clone()
         }
     }
-    pub fn ui_scale_label(&self) -> &'static str {
+    pub fn ui_scale_label(&self) -> String {
         match self.ui_scale_percent {
-            85 => "85% (Compact)",
-            100 => "100% (Default DPI)",
-            115 => "115% (Large)",
-            130 => "130% (Extra Large)",
-            _ => "Auto (Phone DPI)",
+            85 => tr(
+                "starling.launcher.settings.ui_scale.compact",
+                "85% (Compact)",
+            ),
+            100 => tr(
+                "starling.launcher.settings.ui_scale.default_dpi",
+                "100% (Default DPI)",
+            ),
+            115 => tr("starling.launcher.settings.ui_scale.large", "115% (Large)"),
+            130 => tr(
+                "starling.launcher.settings.ui_scale.extra_large",
+                "130% (Extra Large)",
+            ),
+            _ => tr(
+                "starling.launcher.settings.ui_scale.auto_phone",
+                "Auto (Phone DPI)",
+            ),
         }
     }
     /// The rendering mode chosen in the launcher, as the instance's graphics API: OpenGL ES, or
@@ -431,15 +471,18 @@ impl Page {
         Self::Settings,
         Self::Skins,
     ];
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Play => "Play",
-            Self::Mods => "Mods",
-            Self::Packs => "Resource Pack",
-            Self::Shaders => "Shaders",
-            Self::Installed => "Installed",
-            Self::Settings => "Settings",
-            Self::Skins => "Skins",
+            Self::Play => tr("starling.launcher.catalog.page.play", "Play"),
+            Self::Mods => tr("starling.launcher.catalog.page.mods", "Mods"),
+            Self::Packs => tr(
+                "starling.launcher.catalog.page.resource_pack",
+                "Resource Pack",
+            ),
+            Self::Shaders => tr("starling.launcher.catalog.page.shaders", "Shaders"),
+            Self::Installed => tr("starling.launcher.catalog.page.installed", "Installed"),
+            Self::Settings => tr("starling.launcher.catalog.page.settings", "Settings"),
+            Self::Skins => tr("starling.launcher.catalog.page.skins", "Skins"),
         }
     }
     pub fn is_catalog(self) -> bool {
@@ -463,16 +506,34 @@ pub enum SettingsCategory {
     Account,
 }
 impl SettingsCategory {
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Self::Overview => "Settings",
-            Self::Video => "Video Settings",
-            Self::Launcher => "Launcher Settings",
-            Self::Theme => "Theme Customization",
-            Self::Controls => "Controls & HUD Layout",
-            Self::Experimental => "Experimental Stuff",
-            Self::Diagnostics => "Diagnostics & Logs",
-            Self::Account => "Account",
+            Self::Overview => tr("starling.launcher.catalog.page.settings", "Settings"),
+            Self::Video => tr(
+                "starling.launcher.settings.category.video",
+                "Video Settings",
+            ),
+            Self::Launcher => tr(
+                "starling.launcher.settings.category.launcher",
+                "Launcher Settings",
+            ),
+            Self::Theme => tr(
+                "starling.launcher.settings.category.theme",
+                "Theme Customization",
+            ),
+            Self::Controls => tr(
+                "starling.launcher.settings.category.controls",
+                "Controls & HUD Layout",
+            ),
+            Self::Experimental => tr(
+                "starling.launcher.settings.category.experimental",
+                "Experimental Stuff",
+            ),
+            Self::Diagnostics => tr(
+                "starling.launcher.settings.category.diagnostics",
+                "Diagnostics & Logs",
+            ),
+            Self::Account => tr("starling.launcher.settings.category.account", "Account"),
         }
     }
 }
@@ -533,34 +594,56 @@ impl TransferTracker {
     }
     pub fn speed_label(&self) -> String {
         if self.paused {
-            return "0.0 MiB/s".into();
+            return tr("starling.launcher.catalog.transfer.speed_zero", "0.0 MiB/s");
         }
         let s = self.speed_mib_s.max(0.0);
         if s < 0.05 {
-            "Calculating...".into()
+            tr(
+                "starling.launcher.catalog.transfer.calculating",
+                "Calculating...",
+            )
         } else if s < 1.0 {
-            format!("{:.0} KiB/s", s * 1024.0)
+            trf(
+                "starling.launcher.catalog.transfer.speed_kib",
+                "%s KiB/s",
+                &[&format!("{:.0}", s * 1024.0)],
+            )
         } else {
-            format!("{s:.1} MiB/s")
+            trf(
+                "starling.launcher.catalog.transfer.speed_mib",
+                "%s MiB/s",
+                &[&format!("{s:.1}")],
+            )
         }
     }
     pub fn eta_label(&self, done_mib: f64, total_mib: f64) -> String {
         if self.paused {
-            return "Paused".into();
+            return tr("starling.launcher.catalog.transfer.paused", "Paused");
         }
         let rem = (total_mib - done_mib).max(0.0);
         if rem <= 0.05 {
-            return "ETA <1s".into();
+            return tr(
+                "starling.launcher.catalog.transfer.eta_under_second",
+                "ETA <1s",
+            );
         }
         let speed = self.speed_mib_s;
         if speed <= 0.05 {
-            return "ETA --".into();
+            return tr("starling.launcher.catalog.transfer.eta_unknown", "ETA --");
         }
         let secs = (rem / speed).ceil() as u64;
         if secs >= 60 {
-            format!("ETA {}m {:02}s", secs / 60, secs % 60)
+            trf(
+                "starling.launcher.catalog.transfer.eta_minutes",
+                "ETA %sm %ss",
+                &[&(secs / 60), &format!("{:02}", secs % 60)],
+            )
         } else {
-            format!("ETA {secs}s")
+            trf(
+                "starling.launcher.catalog.transfer.eta_seconds",
+                "ETA %ss",
+                &[&secs],
+            )
         }
     }
 }
@@ -617,12 +700,15 @@ pub enum InstalledFilter {
 
 impl InstalledFilter {
     pub const ALL: [Self; 4] = [Self::All, Self::Mods, Self::Packs, Self::Shaders];
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::All => "All",
-            Self::Mods => "Mods",
-            Self::Packs => "Resource Packs",
-            Self::Shaders => "Shaders",
+            Self::All => tr("starling.launcher.catalog.installed.filter_all", "All"),
+            Self::Mods => tr("starling.launcher.catalog.page.mods", "Mods"),
+            Self::Packs => tr(
+                "starling.launcher.catalog.installed.filter_resource_packs",
+                "Resource Packs",
+            ),
+            Self::Shaders => tr("starling.launcher.catalog.page.shaders", "Shaders"),
         }
     }
     pub fn matches(self, kind: crate::ha_launcher::client::content_files::Kind) -> bool {
@@ -645,12 +731,24 @@ pub enum InstalledSort {
 }
 
 impl InstalledSort {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Name => "Sort: Name",
-            Self::Type => "Sort: Type",
-            Self::Size => "Sort: Size",
-            Self::Status => "Sort: Status",
+            Self::Name => tr(
+                "starling.launcher.catalog.installed.sort_name",
+                "Sort: Name",
+            ),
+            Self::Type => tr(
+                "starling.launcher.catalog.installed.sort_type",
+                "Sort: Type",
+            ),
+            Self::Size => tr(
+                "starling.launcher.catalog.installed.sort_size",
+                "Sort: Size",
+            ),
+            Self::Status => tr(
+                "starling.launcher.catalog.installed.sort_status",
+                "Sort: Status",
+            ),
         }
     }
     pub fn next(self) -> Self {
@@ -673,11 +771,23 @@ pub enum FmModal {
 
 pub fn format_file_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+        trf(
+            "starling.launcher.catalog.file_size.mib",
+            "%s MiB",
+            &[&format!("{:.1}", bytes as f64 / (1024.0 * 1024.0))],
+        )
     } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
+        trf(
+            "starling.launcher.catalog.file_size.kib",
+            "%s KiB",
+            &[&format!("{:.1}", bytes as f64 / 1024.0)],
+        )
     } else {
-        format!("{bytes} B")
+        trf(
+            "starling.launcher.catalog.file_size.bytes",
+            "%s B",
+            &[&bytes],
+        )
     }
 }
 
@@ -737,7 +847,7 @@ pub struct LocalItem {
     pub title: String,
     pub enabled: bool,
     pub size_bytes: u64,
-    pub badge: &'static str,
+    pub badge: String,
     pub subtitle: String,
     /// A mod's id as `horizon-mods.txt` keys its switch (`package_mod_id`); empty for packs and shaders.
     pub mod_id: String,
@@ -898,22 +1008,44 @@ impl Catalog {
                 };
                 let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let badge = match kind {
-                    crate::ha_launcher::client::content_files::Kind::Mods => "MOD",
-                    crate::ha_launcher::client::content_files::Kind::Packs => "PACK",
-                    crate::ha_launcher::client::content_files::Kind::Shaders => "SHADER",
+                    crate::ha_launcher::client::content_files::Kind::Mods => {
+                        tr("starling.launcher.catalog.badge.mod", "MOD")
+                    }
+                    crate::ha_launcher::client::content_files::Kind::Packs => {
+                        tr("starling.launcher.catalog.badge.pack", "PACK")
+                    }
+                    crate::ha_launcher::client::content_files::Kind::Shaders => {
+                        tr("starling.launcher.catalog.badge.shader", "SHADER")
+                    }
                 };
                 let ext_tag = if name.ends_with(".hmod") {
-                    "Horizon Mod (.hmod)"
+                    tr(
+                        "starling.launcher.catalog.kind.horizon_mod",
+                        "Horizon Mod (.hmod)",
+                    )
                 } else if name.ends_with(".jar") {
-                    "Java Mod (.jar)"
+                    tr("starling.launcher.catalog.kind.java_mod", "Java Mod (.jar)")
                 } else if name.ends_with(".hshader") {
-                    "Horizon Shader (.hshader)"
+                    tr(
+                        "starling.launcher.shaders.kind.horizon_shader",
+                        "Horizon Shader (.hshader)",
+                    )
                 } else if kind == crate::ha_launcher::client::content_files::Kind::Shaders {
-                    "Shader Pack (.zip)"
+                    tr(
+                        "starling.launcher.shaders.kind.shader_pack_zip",
+                        "Shader Pack (.zip)",
+                    )
                 } else {
-                    "Resource Pack (.zip)"
+                    tr(
+                        "starling.launcher.catalog.kind.resource_pack_zip",
+                        "Resource Pack (.zip)",
+                    )
                 };
-                let subtitle = format!("{ext_tag}  •  {}  •  {name}", format_file_size(size_bytes));
+                let subtitle = trf(
+                    "starling.launcher.catalog.installed.subtitle",
+                    "%s  •  %s  •  %s",
+                    &[&ext_tag, &format_file_size(size_bytes), &name],
+                );
                 let clean_title = name
                     .strip_suffix(".hmod")
                     .or_else(|| name.strip_suffix(".jar"))
@@ -958,11 +1090,10 @@ impl Catalog {
                     .unwrap_or(&file_name),
             );
             let size_bytes = std::fs::metadata(&full_path).map(|m| m.len()).unwrap_or(0);
-            let subtitle = format!(
-                "Mod Package ({})  •  {}  •  {}",
-                e.number,
-                format_file_size(size_bytes),
-                file_name
+            let subtitle = trf(
+                "starling.launcher.catalog.installed.mod_package_subtitle",
+                "Mod Package (%s)  •  %s  •  %s",
+                &[&e.number, &format_file_size(size_bytes), &file_name],
             );
             self.local.push(LocalItem {
                 kind: crate::ha_launcher::client::content_files::Kind::Mods,
@@ -970,7 +1101,7 @@ impl Catalog {
                 title: format!("{} ({})", e.title, e.version),
                 enabled: on.enabled.contains(&mod_id) && !on.disabled.contains(&mod_id),
                 size_bytes,
-                badge: "MOD",
+                badge: tr("starling.launcher.catalog.badge.mod", "MOD"),
                 subtitle,
                 mod_id,
             });
@@ -1005,9 +1136,15 @@ impl Catalog {
                 let mod_id = package_mod_id(&entry.path(), &name);
                 let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let format = if name.ends_with(".hnmod") {
-                    "Horizon Native Mod (.hnmod)"
+                    tr(
+                        "starling.launcher.catalog.kind.horizon_native_mod_hnmod",
+                        "Horizon Native Mod (.hnmod)",
+                    )
                 } else {
-                    "Horizon Native Mod (.hmod)"
+                    tr(
+                        "starling.launcher.catalog.kind.horizon_native_mod_hmod",
+                        "Horizon Native Mod (.hmod)",
+                    )
                 };
                 self.local.push(LocalItem {
                     kind: crate::ha_launcher::client::content_files::Kind::Mods,
@@ -1015,8 +1152,12 @@ impl Catalog {
                     title: mod_id.clone(),
                     enabled: on.enabled.contains(&mod_id) && !on.disabled.contains(&mod_id),
                     size_bytes,
-                    badge: "MOD",
-                    subtitle: format!("{format}  •  {}  •  {name}", format_file_size(size_bytes)),
+                    badge: tr("starling.launcher.catalog.badge.mod", "MOD"),
+                    subtitle: trf(
+                        "starling.launcher.catalog.installed.subtitle",
+                        "%s  •  %s  •  %s",
+                        &[&format, &format_file_size(size_bytes), &name],
+                    ),
                     mod_id,
                 });
             }
@@ -1032,8 +1173,12 @@ impl Catalog {
                         title: b_title.to_owned(),
                         enabled: true,
                         size_bytes: 0,
-                        badge: "MOD",
-                        subtitle: format!("Built-in Horizon Mod  •  {b_desc}  •  {b_id}"),
+                        badge: tr("starling.launcher.catalog.badge.mod", "MOD"),
+                        subtitle: trf(
+                            "starling.launcher.catalog.installed.builtin_subtitle",
+                            "Built-in Horizon Mod  •  %s  •  %s",
+                            &[&b_desc, &b_id],
+                        ),
                         mod_id: b_id.to_owned(),
                     });
                 }
@@ -1052,7 +1197,7 @@ impl Catalog {
             InstalledSort::Type => {
                 self.local.sort_by(|a, b| {
                     a.badge
-                        .cmp(b.badge)
+                        .cmp(&b.badge)
                         .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
                 });
             }
@@ -1144,14 +1289,21 @@ impl Catalog {
 
     pub fn fm_copy_or_cut(&mut self, home: &Path, is_cut: bool) {
         if self.fm_selected.is_empty() {
-            self.status = "Select one or more files or folders first.".into();
+            self.status = tr(
+                "starling.launcher.catalog.files.select_first",
+                "Select one or more files or folders first.",
+            );
             return;
         }
         let game = self.config.game_home(home);
         let mut paths = Vec::new();
         for rel in &self.fm_selected {
             if is_cut && crate::ha_launcher::document_store::is_protected_root_folder(rel) {
-                self.status = format!("Built-in root folder '{rel}' cannot be moved.");
+                self.status = trf(
+                    "starling.launcher.catalog.files.builtin_root_cannot_move",
+                    "Built-in root folder '%s' cannot be moved.",
+                    &[&rel],
+                );
                 return;
             }
             match crate::ha_launcher::document_store::resolve_fm_path(home, &game, rel) {
@@ -1164,15 +1316,27 @@ impl Catalog {
         }
         let count = paths.len();
         self.fm_clipboard = Some((paths, is_cut));
-        self.status = format!(
-            "{} {count} item(s) to clipboard. Open destination folder and tap Paste.",
-            if is_cut { "Cut" } else { "Copied" }
-        );
+        self.status = if is_cut {
+            trf(
+                "starling.launcher.catalog.files.cut_to_clipboard",
+                "Cut %s item(s) to clipboard. Open destination folder and tap Paste.",
+                &[&count],
+            )
+        } else {
+            trf(
+                "starling.launcher.catalog.files.copied_to_clipboard",
+                "Copied %s item(s) to clipboard. Open destination folder and tap Paste.",
+                &[&count],
+            )
+        };
     }
 
     pub fn fm_paste_here(&mut self, home: &Path) {
         let Some((sources, is_cut)) = self.fm_clipboard.clone() else {
-            self.status = "Clipboard is empty.".into();
+            self.status = tr(
+                "starling.launcher.catalog.files.clipboard_empty",
+                "Clipboard is empty.",
+            );
             return;
         };
         let game = self.config.game_home(home);
@@ -1188,11 +1352,19 @@ impl Catalog {
                     self.fm_clipboard = None;
                 }
                 self.fm_selected.clear();
-                self.status = format!(
-                    "{} {count} item(s) into '/{}'.",
-                    if is_cut { "Moved" } else { "Pasted" },
-                    self.fm_current_dir
-                );
+                self.status = if is_cut {
+                    trf(
+                        "starling.launcher.catalog.files.moved_into",
+                        "Moved %s item(s) into '/%s'.",
+                        &[&count, &self.fm_current_dir],
+                    )
+                } else {
+                    trf(
+                        "starling.launcher.catalog.files.pasted_into",
+                        "Pasted %s item(s) into '/%s'.",
+                        &[&count, &self.fm_current_dir],
+                    )
+                };
                 self.refresh(home);
             }
             Err(e) => {
@@ -1209,7 +1381,11 @@ impl Catalog {
         match crate::ha_launcher::document_store::fm_delete(home, &game, &paths) {
             Ok(count) => {
                 self.fm_selected.clear();
-                self.status = format!("Deleted {count} item(s).");
+                self.status = trf(
+                    "starling.launcher.catalog.files.deleted_items",
+                    "Deleted %s item(s).",
+                    &[&count],
+                );
                 self.refresh(home);
             }
             Err(e) => {
@@ -1230,7 +1406,11 @@ impl Catalog {
                 self.editing = None;
                 self.fm_selected.clear();
                 crate::ha_launcher::platform::hide();
-                self.status = format!("Renamed to '{new_name}'.");
+                self.status = trf(
+                    "starling.launcher.catalog.files.renamed_to",
+                    "Renamed to '%s'.",
+                    &[&new_name],
+                );
                 self.refresh(home);
             }
             Err(e) => {
@@ -1255,7 +1435,11 @@ impl Catalog {
                 self.fm_modal = None;
                 self.editing = None;
                 crate::ha_launcher::platform::hide();
-                self.status = format!("Created folder '{folder_name}'.");
+                self.status = trf(
+                    "starling.launcher.catalog.files.created_folder",
+                    "Created folder '%s'.",
+                    &[&folder_name],
+                );
                 self.refresh(home);
             }
             Err(e) => {
@@ -1290,11 +1474,17 @@ impl Catalog {
         self.worker = None;
         self.downloading = None;
         self.downloading_title.clear();
-        self.status = "Download cancelled.".into();
+        self.status = tr(
+            "starling.launcher.catalog.download.cancelled",
+            "Download cancelled.",
+        );
     }
     pub fn download_label(&self, project: &Project) -> Option<String> {
         if native_unsupported(project) {
-            return Some("Unsupported".into());
+            return Some(tr(
+                "starling.launcher.catalog.download.unsupported",
+                "Unsupported",
+            ));
         }
         if self
             .downloading
@@ -1324,30 +1514,34 @@ impl Catalog {
                             || item.file == format!("horizon-native-mods/{}.hnmod", project.id))
                 }))
         {
-            return Some("Installed".into());
+            return Some(tr("starling.launcher.catalog.page.installed", "Installed"));
         }
         None
     }
-    pub fn install_button(&self, project: &Project) -> &'static str {
+    pub fn install_button(&self, project: &Project) -> String {
         if self
             .failed
             .as_ref()
             .is_some_and(|(source, id)| *source == project.source && *id == project.id)
         {
-            "Retry"
+            tr("starling.launcher.catalog.install.retry", "Retry")
         } else {
-            "Install"
+            tr("starling.launcher.catalog.install.action", "Install")
         }
     }
-    fn job(&mut self, status: &str, job: impl FnOnce() -> Result<Reply, String> + Send + 'static) {
+    fn job(
+        &mut self,
+        status: String,
+        job: impl FnOnce() -> Result<Reply, String> + Send + 'static,
+    ) {
         if self.busy() {
             return;
         }
-        self.status = status.into();
         *self
             .progress_stage
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = status.into();
+            .unwrap_or_else(|e| e.into_inner()) = status.clone();
+        self.status = status;
         let (tx, rx) = mpsc::channel();
         self.worker = Some(rx);
         std::thread::spawn(move || {
@@ -1424,7 +1618,10 @@ impl Catalog {
         }
         let reply = self.worker.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(v) => Some(v),
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Launcher worker stopped".into())),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(tr(
+                "starling.launcher.catalog.worker.launcher_stopped",
+                "Launcher worker stopped",
+            ))),
             Err(_) => None,
         });
         if let Some(reply) = reply {
@@ -1451,7 +1648,10 @@ impl Catalog {
             .as_ref()
             .and_then(|rx| match rx.try_recv() {
                 Ok(v) => Some(v),
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err("Search worker stopped".into())),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(tr(
+                    "starling.launcher.catalog.worker.search_stopped",
+                    "Search worker stopped",
+                ))),
                 Err(_) => None,
             });
         if let Some(result) = result {
@@ -1687,7 +1887,11 @@ impl Catalog {
                     && let Ok((w, h, rgba)) = crate::ha_launcher::client::hud::decode(&path)
                 {
                     let label = if img.title.trim().is_empty() {
-                        format!("Screenshot {}", idx + 1)
+                        trf(
+                            "starling.launcher.catalog.screenshot_numbered",
+                            "Screenshot %s",
+                            &[&(idx + 1)],
+                        )
                     } else {
                         img.title
                     };
@@ -1716,7 +1920,10 @@ impl Catalog {
                 self.import_native(home);
             } else {
                 self.results.clear();
-                self.status = "Press Import .hmod to download this HTTPS link".into();
+                self.status = tr(
+                    "starling.launcher.mods.import.press_import_hmod",
+                    "Press Import .hmod to download this HTTPS link",
+                );
             }
             return;
         }
@@ -1733,7 +1940,10 @@ impl Catalog {
             self.fetch_icons(home);
         } else {
             self.results.clear();
-            self.status = "Searching... You can switch tabs while results load.".into();
+            self.status = tr(
+                "starling.launcher.catalog.search.searching",
+                "Searching... You can switch tabs while results load.",
+            );
         }
         self.start_search();
     }
@@ -1742,22 +1952,30 @@ impl Catalog {
             && items.is_empty()
             && self.config.shader_source == crate::ha_launcher::shader_catalog::Origin::Horizon
         {
-            "No Horizon shader packs match this search. Try another query or import a .hshader."
-                .into()
+            tr(
+                "starling.launcher.shaders.search.no_horizon_matches",
+                "No Horizon shader packs match this search. Try another query or import a .hshader.",
+            )
         } else if self.page == Page::Mods
             && self.config.mod_source == crate::ha_launcher::shader_catalog::Origin::Modrinth
         {
-            format!(
-                "{} Java mods - browsing only; this Rust client cannot run Java loaders",
-                items.len()
+            trf(
+                "starling.launcher.mods.search.java_browsing_only",
+                "%s Java mods - browsing only; this Rust client cannot run Java loaders",
+                &[&items.len()],
             )
         } else if self.page == Page::Mods {
-            format!(
-                "{} Horizon mods available (playhorizon.dev/mods) - select Install to download",
-                items.len()
+            trf(
+                "starling.launcher.mods.search.horizon_available",
+                "%s Horizon mods available (playhorizon.dev/mods) - select Install to download",
+                &[&items.len()],
             )
         } else {
-            format!("{} results - select Install to download", items.len())
+            trf(
+                "starling.launcher.catalog.search.results",
+                "%s results - select Install to download",
+                &[&items.len()],
+            )
         };
         self.results = items;
     }
@@ -1812,13 +2030,21 @@ impl Catalog {
         let url = self.query.trim().to_owned();
         let game = self.config.game_home(home);
         self.downloading = Some((browser::SourceId::Horizon, "https-import".into()));
-        self.downloading_title = "Custom .hmod Package".into();
+        self.downloading_title = tr(
+            "starling.launcher.mods.import.custom_hmod_package",
+            "Custom .hmod Package",
+        );
         self.downloading_size_mib = 2.4;
         self.paused.store(false, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
         *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.15;
         let progress = self.progress.clone();
-        self.job("Downloading sandboxed .hmod over HTTPS...", move || {
+        self.job(
+            tr(
+                "starling.launcher.mods.import.downloading_sandboxed_hmod",
+                "Downloading sandboxed .hmod over HTTPS...",
+            ),
+            move || {
             use std::io::Read;
             let mut bytes = Vec::new();
             ureq::AgentBuilder::new()
@@ -1834,7 +2060,10 @@ impl Catalog {
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())?;
             if bytes.len() > 32 * 1024 * 1024 {
-                return Err("Horizon mod exceeds 32 MiB".into());
+                return Err(tr(
+                    "starling.launcher.mods.import.hmod_exceeds_32mib",
+                    "Horizon mod exceeds 32 MiB",
+                ));
             }
             *progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.85;
             let dir = game.join("horizon-mods");
@@ -1851,9 +2080,10 @@ impl Catalog {
                 std::fs::rename(&stage, destination).map_err(|e| e.to_string())?;
                 *progress.lock().unwrap_or_else(|e| e.into_inner()) = 1.0;
                 Ok(Reply::Done(
-                    format!(
-                        "Installed {}. Enable it in Installed after reviewing its capabilities in game Mods.",
-                        package.manifest.name
+                    trf(
+                        "starling.launcher.mods.import.installed_enable_in_installed",
+                        "Installed %s. Enable it in Installed after reviewing its capabilities in game Mods.",
+                        &[&package.manifest.name],
                     ),
                     crate::ha_launcher::client::content_files::Kind::Mods,
                 ))
@@ -1868,7 +2098,10 @@ impl Catalog {
         };
 
         if native_unsupported(&project) {
-            self.status = "Native .hnmod mods are temporarily unsupported on Android. Built-in mods remain available.".into();
+            self.status = tr(
+                "starling.launcher.mods.install.native_hnmod_unsupported",
+                "Native .hnmod mods are temporarily unsupported on Android. Built-in mods remain available.",
+            );
             return;
         }
         if self.busy() || self.download_label(&project).is_some() {
@@ -1896,10 +2129,22 @@ impl Catalog {
         let paused = self.paused.clone();
         let cancelled = self.cancelled.clone();
         let status = match (project.kind, project.source) {
-            (Kind::Shader, browser::SourceId::Modrinth) => "Downloading shader pack ZIP...",
-            (Kind::Mod, browser::SourceId::Modrinth) => "Downloading and porting Modrinth mod...",
-            (Kind::Mod, _) => "Downloading Horizon mod package...",
-            _ => "Checking compatibility and downloading...",
+            (Kind::Shader, browser::SourceId::Modrinth) => tr(
+                "starling.launcher.shaders.install.downloading_zip",
+                "Downloading shader pack ZIP...",
+            ),
+            (Kind::Mod, browser::SourceId::Modrinth) => tr(
+                "starling.launcher.mods.install.downloading_and_porting_modrinth",
+                "Downloading and porting Modrinth mod...",
+            ),
+            (Kind::Mod, _) => tr(
+                "starling.launcher.mods.install.downloading_horizon_package",
+                "Downloading Horizon mod package...",
+            ),
+            _ => tr(
+                "starling.launcher.catalog.install.checking_and_downloading",
+                "Checking compatibility and downloading...",
+            ),
         };
         self.job(status, move || {
             std::fs::create_dir_all(&game).map_err(|e| e.to_string())?;
@@ -1914,7 +2159,12 @@ impl Catalog {
                     *progress.lock().unwrap_or_else(|e| e.into_inner()) = p.clamp(0.0, 1.0);
                 }
             };
-            let source = browser::source(project.source).ok_or("Unsupported download source")?;
+            let source = browser::source(project.source).ok_or_else(|| {
+                tr(
+                    "starling.launcher.catalog.install.unsupported_source",
+                    "Unsupported download source",
+                )
+            })?;
             // A native mod waits in `horizon-native-mods/` for the game's Compile.
             let mut native = false;
             let count = if project.kind == Kind::Shader
@@ -1947,16 +2197,24 @@ impl Catalog {
                 }
             };
             if cancelled.load(Ordering::Relaxed) {
-                return Err("Download cancelled".into());
+                return Err(tr(
+                    "starling.launcher.catalog.download.cancelled_bare",
+                    "Download cancelled",
+                ));
             }
             Ok(Reply::Done(
                 if native {
-                    format!(
-                        "Installed {count} item(s). In the game, Options > Mods > Compile plays \
-                         the native mod."
+                    trf(
+                        "starling.launcher.mods.install.installed_native_compile",
+                        "Installed %s item(s). In the game, Options > Mods > Compile plays the native mod.",
+                        &[&count],
                     )
                 } else {
-                    format!("Installed {count} item(s). Open Play to load this profile.")
+                    trf(
+                        "starling.launcher.catalog.install.installed_open_play",
+                        "Installed %s item(s). Open Play to load this profile.",
+                        &[&count],
+                    )
                 },
                 match project.kind {
                     Kind::Mod => crate::ha_launcher::client::content_files::Kind::Mods,
@@ -1976,7 +2234,10 @@ impl Catalog {
         match item.kind {
             crate::ha_launcher::client::content_files::Kind::Mods => {
                 if !cfg!(target_pointer_width = "64") {
-                    self.status = "Sandboxed code mods require a 64-bit APK".into();
+                    self.status = tr(
+                        "starling.launcher.mods.toggle.sandboxed_requires_64bit",
+                        "Sandboxed code mods require a 64-bit APK",
+                    );
                     return;
                 }
                 let mut on = crate::ha_launcher::client::mod_list::ModList::load(&game);
@@ -1989,7 +2250,10 @@ impl Catalog {
                         on.enabled.insert(bid.to_owned());
                     }
                     on.save(&game);
-                    self.status = "Selection saved for the next game launch".into();
+                    self.status = tr(
+                        "starling.launcher.catalog.installed.selection_saved",
+                        "Selection saved for the next game launch",
+                    );
                     self.refresh(home);
                     return;
                 }
@@ -2022,7 +2286,109 @@ impl Catalog {
                 settings.save(&path);
             }
         }
-        self.status = "Selection saved for the next game launch".into();
+        self.status = tr(
+            "starling.launcher.catalog.installed.selection_saved",
+            "Selection saved for the next game launch",
+        );
+        self.refresh(home);
+    }
+    /// Turns every add-on the Installed list currently shows (the filter and search query
+    /// applied) on or off in one write per store: `horizon-mods.txt` once for mods,
+    /// `options.txt` once for packs, then one refresh. Shader packs are a single choice, so
+    /// "enable all" leaves the chosen shader alone and "disable all" only clears it when it
+    /// is among the shown items.
+    pub fn set_all_local(&mut self, home: &Path, on: bool) {
+        use crate::ha_launcher::client::content_files::Kind as LocalKind;
+        let q = self.installed_query.trim().to_lowercase();
+        let shown: Vec<LocalItem> = self
+            .local
+            .iter()
+            .filter(|item| {
+                self.installed_filter.matches(item.kind)
+                    && (q.is_empty()
+                        || item.title.to_lowercase().contains(&q)
+                        || item.file.to_lowercase().contains(&q)
+                        || item.subtitle.to_lowercase().contains(&q))
+            })
+            .cloned()
+            .collect();
+        if on
+            && !cfg!(target_pointer_width = "64")
+            && shown.iter().any(|item| item.kind == LocalKind::Mods)
+        {
+            self.status = tr(
+                "starling.launcher.mods.toggle.sandboxed_requires_64bit",
+                "Sandboxed code mods require a 64-bit APK",
+            );
+            return;
+        }
+        let game = self.config.game_home(home);
+        let mut changed = 0usize;
+        if shown.iter().any(|item| item.kind == LocalKind::Mods) {
+            let mut list = crate::ha_launcher::client::mod_list::ModList::load(&game);
+            for item in shown.iter().filter(|item| item.kind == LocalKind::Mods) {
+                let id = item
+                    .file
+                    .strip_prefix("builtin:")
+                    .unwrap_or(item.mod_id.as_str());
+                if id.is_empty() || item.enabled == on {
+                    continue;
+                }
+                if on {
+                    list.disabled.remove(id);
+                    list.enabled.insert(id.to_owned());
+                } else {
+                    list.enabled.remove(id);
+                    list.disabled.insert(id.to_owned());
+                }
+                changed += 1;
+            }
+            if changed > 0 {
+                list.save(&game);
+            }
+        }
+        let pack_changed_from = changed;
+        if shown.iter().any(|item| item.kind != LocalKind::Mods) {
+            let path = game.join("options.txt");
+            let mut settings = crate::ha_launcher::client::settings::Settings::load(&path);
+            for item in &shown {
+                match item.kind {
+                    LocalKind::Packs => {
+                        let id = format!("file/{}", item.file);
+                        if on && !settings.resource_packs.contains(&id) {
+                            settings.resource_packs.push(id);
+                            changed += 1;
+                        } else if !on && settings.resource_packs.contains(&id) {
+                            settings.resource_packs.retain(|p| p != &id);
+                            changed += 1;
+                        }
+                    }
+                    LocalKind::Shaders => {
+                        if !on && settings.horizon.shader_pack == item.file {
+                            settings.horizon.shader_pack.clear();
+                            changed += 1;
+                        }
+                    }
+                    LocalKind::Mods => {}
+                }
+            }
+            if changed > pack_changed_from {
+                settings.save(&path);
+            }
+        }
+        self.status = if on {
+            trf(
+                "starling.launcher.installed.bulk_enabled",
+                "%s add-ons enabled for the next game launch",
+                &[&changed],
+            )
+        } else {
+            trf(
+                "starling.launcher.installed.bulk_disabled",
+                "%s add-ons disabled for the next game launch",
+                &[&changed],
+            )
+        };
         self.refresh(home);
     }
     pub fn remove_local(&mut self, home: &Path) {
@@ -2044,7 +2410,10 @@ impl Catalog {
                 let target = game.join(&item.file);
                 let meta = std::fs::symlink_metadata(&target).map_err(|e| e.to_string())?;
                 if meta.file_type().is_symlink() {
-                    return Err("Refusing a redirected content path".into());
+                    return Err(tr(
+                        "starling.launcher.catalog.installed.refusing_redirected_path",
+                        "Refusing a redirected content path",
+                    ));
                 }
                 if meta.is_dir() {
                     std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
@@ -2070,7 +2439,10 @@ impl Catalog {
                 return Ok(());
             }
             if !crate::ha_launcher::client::content_files::plain_name(&item.file) {
-                return Err("Invalid content filename".into());
+                return Err(tr(
+                    "starling.launcher.catalog.installed.invalid_filename",
+                    "Invalid content filename",
+                ));
             }
             let dir = game.join(item.kind.folder());
             if std::fs::symlink_metadata(&dir)
@@ -2078,14 +2450,18 @@ impl Catalog {
                 .file_type()
                 .is_symlink()
             {
-                return Err("Refusing a redirected content directory".into());
+                return Err(tr(
+                    "starling.launcher.catalog.installed.refusing_redirected_directory",
+                    "Refusing a redirected content directory",
+                ));
             }
             let target = dir.join(&item.file);
             let meta = std::fs::symlink_metadata(&target).map_err(|e| e.to_string())?;
             if !meta.is_file() || meta.file_type().is_symlink() {
-                return Err(
-                    "Only an explicitly selected regular add-on file can be removed".into(),
-                );
+                return Err(tr(
+                    "starling.launcher.catalog.installed.only_selected_file_removable",
+                    "Only an explicitly selected regular add-on file can be removed",
+                ));
             }
             std::fs::remove_file(target).map_err(|e| e.to_string())?;
             let relative = format!("{}/{}", item.kind.folder(), item.file);
@@ -2119,7 +2495,11 @@ impl Catalog {
             Ok(())
         })();
         self.status = match result {
-            Ok(()) => format!("Removed {}", item.title),
+            Ok(()) => trf(
+                "starling.launcher.catalog.installed.removed",
+                "Removed %s",
+                &[&item.title],
+            ),
             Err(e) => e,
         };
         self.refresh(home);
@@ -2201,7 +2581,7 @@ impl Catalog {
                             self.config.set_game_render_scale(home, scale);
                         }
                         Err(error) => {
-                            self.status = error.into();
+                            self.status = error;
                             return;
                         }
                     }
@@ -2215,8 +2595,10 @@ impl Catalog {
                         self.editing = Some("profile_desc");
                         let _ = self.config.save(home);
                         crate::ha_launcher::platform::show(&self.config.custom_profile_desc);
-                        self.status =
-                            "Step 2/2: Edit preset description and press Enter to save.".into();
+                        self.status = tr(
+                            "starling.launcher.settings.controls.preset_description_step",
+                            "Step 2/2: Edit preset description and press Enter to save.",
+                        );
                         return;
                     }
                     let game_home = self.config.game_home(home);
@@ -2229,8 +2611,11 @@ impl Catalog {
                     );
                     touch.active_profile = clean.clone();
                     let _ = touch.save_profile(&game_home, &clean);
-                    self.status =
-                        format!("Saved controls as '{clean}' in controlmap/{clean}.json.");
+                    self.status = trf(
+                        "starling.launcher.settings.controls.saved_controls_as",
+                        "Saved controls as '%s' in controlmap/%s.json.",
+                        &[&clean, &clean],
+                    );
                 } else if self.editing == Some("profile_desc") {
                     let game_home = self.config.game_home(home);
                     let mut touch = crate::ha_launcher::client::touch::Settings::load_from(
@@ -2244,24 +2629,31 @@ impl Catalog {
                         }
                         touch.preset_description = desc;
                         let _ = touch.save_replace_preset(&game_home);
-                        self.status = format!(
-                            "Updated {} preset '{}'.",
-                            touch.control_style.label(),
-                            touch.preset_name
+                        self.status = trf(
+                            "starling.launcher.settings.controls.updated_preset",
+                            "Updated %s preset '%s'.",
+                            &[&touch.control_style.label(), &touch.preset_name],
                         );
                     } else {
                         let final_name = if name.is_empty() {
-                            format!("{} Copy", touch.preset_name)
+                            trf(
+                                "starling.launcher.settings.controls.preset_copy_name",
+                                "%s Copy",
+                                &[&touch.preset_name],
+                            )
                         } else {
                             name
                         };
                         let _ = touch.save_new_preset(&game_home, &final_name, &desc);
-                        self.status = format!(
-                            "Saved new {} preset '{}' (controls/{}/{}.json).",
-                            touch.control_style.label(),
-                            touch.preset_name,
-                            touch.control_style.storage_subdir(),
-                            touch.preset_id
+                        self.status = trf(
+                            "starling.launcher.settings.controls.saved_new_preset",
+                            "Saved new %s preset '%s' (controls/%s/%s.json).",
+                            &[
+                                &touch.control_style.label(),
+                                &touch.preset_name,
+                                &touch.control_style.storage_subdir(),
+                                &touch.preset_id,
+                            ],
                         );
                     }
                     self.config.preset_edit_mode.clear();
@@ -2271,7 +2663,10 @@ impl Catalog {
                     crate::ha_launcher::client::ui_theme::set_active_theme(
                         self.config.theme.resolve(),
                     );
-                    self.status = "Custom theme color applied and saved.".into();
+                    self.status = tr(
+                        "starling.launcher.settings.theme.custom_color_applied",
+                        "Custom theme color applied and saved.",
+                    );
                 } else {
                     crate::ha_launcher::client::ui_theme::set_active_theme(
                         self.config.theme.resolve(),
@@ -2297,12 +2692,26 @@ fn install_modrinth_jar_fallback(
     let versions = source.versions(project)?;
     let version = browser::pick(Kind::Mod, &versions, true)
         .or_else(|| versions.iter().find(|v| v.file().is_some()))
-        .ok_or_else(|| format!("{} has no downloadable mod version.", project.title))?;
-    let file = version
-        .file()
-        .ok_or_else(|| format!("{} has no primary file.", project.title))?;
+        .ok_or_else(|| {
+            trf(
+                "starling.launcher.mods.install.no_downloadable_version",
+                "%s has no downloadable mod version.",
+                &[&project.title],
+            )
+        })?;
+    let file = version.file().ok_or_else(|| {
+        trf(
+            "starling.launcher.mods.install.no_primary_file",
+            "%s has no primary file.",
+            &[&project.title],
+        )
+    })?;
     let staging = home.join("mod-browser/downloads");
-    let title = format!("Downloading {} {}", project.title, version.number);
+    let title = trf(
+        "starling.launcher.mods.install.downloading_title_version",
+        "Downloading %s %s",
+        &[&project.title, &version.number],
+    );
     let downloaded = source.fetch(file, &staging, &|f| progress(&title, f))?;
     let slug: String = project
         .slug
@@ -2349,7 +2758,14 @@ fn install_modrinth_jar_fallback(
         namespaces: vec![slug],
     });
     installed.save(home)?;
-    progress(&format!("Installed {}", project.title), 1.0);
+    progress(
+        &trf(
+            "starling.launcher.mods.install.installed_title",
+            "Installed %s",
+            &[&project.title],
+        ),
+        1.0,
+    );
     Ok(1)
 }
 

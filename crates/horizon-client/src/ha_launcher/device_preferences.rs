@@ -1,4 +1,5 @@
 //! Client-wide display/performance preferences, independent of touch layouts.
+use super::{tr, trf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -39,9 +40,16 @@ impl Settings {
 
     pub fn display_label(self) -> String {
         if self.display_hz == 0 {
-            "System default".into()
+            tr(
+                "starling.launcher.settings.display.system_default",
+                "System default",
+            )
         } else {
-            format!("{} Hz (request)", self.display_hz)
+            trf(
+                "starling.launcher.settings.display.hz_request",
+                "%s Hz (request)",
+                &[&self.display_hz],
+            )
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Provider-specific cloud operations. Local selection never calls these APIs.
 use super::{MAX_IMPORT_BYTES, Model, read_cape, read_skin};
 use crate::ha_launcher::account::{Account, Provider, Secrets};
+use crate::ha_launcher::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -40,14 +41,16 @@ fn official_snapshot(value: &Value) -> Snapshot {
             .filter_map(|v| {
                 Some(Texture {
                     id: v["id"].as_str()?.into(),
-                    title: v["alias"]
-                        .as_str()
-                        .unwrap_or(if key == "skins" {
-                            "Current Microsoft skin"
+                    title: v["alias"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                        if key == "skins" {
+                            tr(
+                                "starling.launcher.skins.current_microsoft_skin",
+                                "Current Microsoft skin",
+                            )
                         } else {
-                            "Official cape"
-                        })
-                        .into(),
+                            tr("starling.launcher.skins.official_cape", "Official cape")
+                        }
+                    }),
                     url: v["url"].as_str()?.into(),
                     active: v["state"] == "ACTIVE",
                     slim: v["variant"]
@@ -69,22 +72,35 @@ fn response(result: Result<ureq::Response, ureq::Error>) -> Result<Value, String
             r.into_reader()
                 .take(1024 * 1024)
                 .read_to_end(&mut bytes)
-                .map_err(|_| "Could not read the cloud profile.")?;
+                .map_err(|_| {
+                    tr(
+                        "starling.launcher.skins.cloud_profile_read_failed",
+                        "Could not read the cloud profile.",
+                    )
+                })?;
             if bytes.is_empty() {
                 Ok(Value::Null)
             } else {
-                serde_json::from_slice(&bytes).map_err(|_| "Invalid cloud profile response.".into())
+                serde_json::from_slice(&bytes).map_err(|_| {
+                    tr(
+                        "starling.launcher.skins.cloud_profile_invalid",
+                        "Invalid cloud profile response.",
+                    )
+                })
             }
         }
-        Err(ureq::Error::Status(401 | 403, _)) => {
-            Err("Sign in again before changing your cloud appearance.".into())
-        }
-        Err(ureq::Error::Status(429, _)) => {
-            Err("The profile service is busy. Try again later.".into())
-        }
-        Err(_) => Err(
-            "Could not contact the profile service. Your local gallery is still available.".into(),
-        ),
+        Err(ureq::Error::Status(401 | 403, _)) => Err(tr(
+            "starling.launcher.skins.sign_in_again_cloud",
+            "Sign in again before changing your cloud appearance.",
+        )),
+        Err(ureq::Error::Status(429, _)) => Err(tr(
+            "starling.launcher.skins.profile_service_busy",
+            "The profile service is busy. Try again later.",
+        )),
+        Err(_) => Err(tr(
+            "starling.launcher.skins.profile_service_unreachable",
+            "Could not contact the profile service. Your local gallery is still available.",
+        )),
     }
 }
 fn microsoft_snapshot(profile: &str, secrets: &Secrets) -> Result<Snapshot, String> {
@@ -104,7 +120,10 @@ pub(crate) fn fetch_account_capes(
     root: &Path,
 ) -> Result<(Vec<Texture>, Option<PathBuf>), String> {
     if secrets.provider() != Provider::Microsoft {
-        return Err("Sign in to Microsoft to manage account capes.".into());
+        return Err(tr(
+            "starling.launcher.skins.sign_in_microsoft_capes",
+            "Sign in to Microsoft to manage account capes.",
+        ));
     }
     let mut capes = microsoft_snapshot(PROFILE, secrets)?.capes;
     capes.retain_mut(|cape| match texture_url(&cape.url) {
@@ -124,7 +143,10 @@ pub(crate) fn fetch_account_capes(
 
 pub fn fetch(account: &Account, secrets: &Secrets, root: &Path) -> Result<Cache, String> {
     if account.provider != secrets.provider() {
-        return Err("Account and session providers do not match.".into());
+        return Err(tr(
+            "starling.account.error.provider_mismatch",
+            "Account and session providers do not match.",
+        ));
     }
     let snapshot = match account.provider {
         Provider::Microsoft => microsoft_snapshot(PROFILE, secrets)?,
@@ -139,7 +161,17 @@ pub fn fetch(account: &Account, secrets: &Secrets, root: &Path) -> Result<Cache,
             let texture = |key: &str| {
                 value[key]["url"].as_str().map(|url| Texture {
                     id: format!("ely-{key}"),
-                    title: format!("Current Ely.by {}", key.to_lowercase()),
+                    title: if key == "SKIN" {
+                        tr(
+                            "starling.launcher.skins.current_ely_skin",
+                            "Current Ely.by skin",
+                        )
+                    } else {
+                        tr(
+                            "starling.launcher.skins.current_ely_cape",
+                            "Current Ely.by cape",
+                        )
+                    },
                     url: url.into(),
                     active: true,
                     slim: value[key]["metadata"]["model"] == "slim",
@@ -174,7 +206,12 @@ pub fn fetch(account: &Account, secrets: &Secrets, root: &Path) -> Result<Cache,
 
 /// Only known provider image hosts; credentials are never attached to downloads.
 fn texture_url(text: &str) -> Result<String, String> {
-    let mut url = url::Url::parse(text).map_err(|_| "Invalid cloud texture URL.")?;
+    let mut url = url::Url::parse(text).map_err(|_| {
+        tr(
+            "starling.launcher.skins.invalid_texture_url",
+            "Invalid cloud texture URL.",
+        )
+    })?;
     let allowed = matches!(
         url.host_str(),
         Some("textures.minecraft.net" | "ely.by" | "skinsystem.ely.by")
@@ -185,23 +222,40 @@ fn texture_url(text: &str) -> Result<String, String> {
         || url.port().is_some()
         || !matches!(url.scheme(), "http" | "https")
     {
-        return Err("The provider returned an unsupported texture host.".into());
+        return Err(tr(
+            "starling.launcher.skins.unsupported_texture_host",
+            "The provider returned an unsupported texture host.",
+        ));
     }
-    url.set_scheme("https")
-        .map_err(|_| "Invalid texture URL.")?;
+    url.set_scheme("https").map_err(|_| {
+        tr(
+            "starling.launcher.skins.texture_url_invalid",
+            "Invalid texture URL.",
+        )
+    })?;
     Ok(url.into())
 }
 pub fn download(root: &Path, url: &str, cape: bool) -> Result<PathBuf, String> {
     let url = texture_url(url)?;
     let response = crate::ha_launcher::account::request_to("GET", &url)
         .call()
-        .map_err(|_| "Could not download the cloud texture.")?;
+        .map_err(|_| {
+            tr(
+                "starling.launcher.skins.texture_download_failed",
+                "Could not download the cloud texture.",
+            )
+        })?;
     let mut bytes = Vec::new();
     response
         .into_reader()
         .take(MAX_IMPORT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "Could not read the cloud texture.")?;
+        .map_err(|_| {
+            tr(
+                "starling.launcher.skins.texture_read_failed",
+                "Could not read the cloud texture.",
+            )
+        })?;
     let image = if cape {
         read_cape(&bytes)?
     } else {
@@ -210,11 +264,26 @@ pub fn download(root: &Path, url: &str, cape: bool) -> Result<PathBuf, String> {
     let mut png = std::io::Cursor::new(vec![]);
     image
         .write_to(&mut png, image::ImageFormat::Png)
-        .map_err(|_| "Could not cache the cloud texture.")?;
+        .map_err(|_| {
+            tr(
+                "starling.launcher.skins.texture_cache_failed",
+                "Could not cache the cloud texture.",
+            )
+        })?;
     let dir = root.join("cloud");
-    std::fs::create_dir_all(&dir).map_err(|_| "Could not create the cloud cache.")?;
+    std::fs::create_dir_all(&dir).map_err(|_| {
+        tr(
+            "starling.launcher.skins.cloud_cache_create_failed",
+            "Could not create the cloud cache.",
+        )
+    })?;
     let path = dir.join(format!("{:x}.png", Sha256::digest(png.get_ref())));
-    std::fs::write(&path, png.get_ref()).map_err(|_| "Could not cache the cloud texture.")?;
+    std::fs::write(&path, png.get_ref()).map_err(|_| {
+        tr(
+            "starling.launcher.skins.texture_cache_failed",
+            "Could not cache the cloud texture.",
+        )
+    })?;
     Ok(path)
 }
 pub fn upload_skin(
@@ -233,16 +302,27 @@ fn upload_skin_at(
     model: Model,
 ) -> Result<(), String> {
     if account.provider != secrets.provider() {
-        return Err("Account and session providers do not match.".into());
+        return Err(tr(
+            "starling.account.error.provider_mismatch",
+            "Account and session providers do not match.",
+        ));
     }
     if account.provider != Provider::Microsoft {
-        return Err("Ely.by cloud skins are managed on ely.by; its public API does not expose skin uploads.".into());
+        return Err(tr(
+            "starling.launcher.skins.ely_upload_unsupported",
+            "Ely.by cloud skins are managed on ely.by; its public API does not expose skin uploads.",
+        ));
     }
     let image = read_skin(bytes)?;
     let mut png = std::io::Cursor::new(vec![]);
     image
         .write_to(&mut png, image::ImageFormat::Png)
-        .map_err(|_| "Could not encode skin.")?;
+        .map_err(|_| {
+            tr(
+                "starling.launcher.skins.skin_encode_failed",
+                "Could not encode skin.",
+            )
+        })?;
     let boundary = "horizon-skin-upload-v1";
     let mut body=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n{}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n",model.name()).into_bytes();
     body.extend_from_slice(png.get_ref());
@@ -271,19 +351,25 @@ fn activate_cape_at(
     id: Option<&str>,
 ) -> Result<(), String> {
     if account.provider != secrets.provider() {
-        return Err("Account and session providers do not match.".into());
+        return Err(tr(
+            "starling.account.error.provider_mismatch",
+            "Account and session providers do not match.",
+        ));
     }
     if account.provider != Provider::Microsoft {
-        return Err(
-            "Ely.by does not offer user-selectable cloud capes. Choose a local cape instead."
-                .into(),
-        );
+        return Err(tr(
+            "starling.launcher.skins.ely_capes_unsupported",
+            "Ely.by does not offer user-selectable cloud capes. Choose a local cape instead.",
+        ));
     }
     if let Some(id) = id {
         // Confirm ownership and skip writing a cape that is already active.
         let capes = microsoft_snapshot(profile, secrets)?.capes;
         let Some(cape) = capes.iter().find(|cape| cape.id == id) else {
-            return Err("This cape does not belong to the signed-in account.".into());
+            return Err(tr(
+                "starling.launcher.skins.cape_not_owned",
+                "This cape does not belong to the signed-in account.",
+            ));
         };
         if cape.active {
             return Ok(());

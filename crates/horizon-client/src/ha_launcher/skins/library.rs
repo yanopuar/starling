@@ -1,6 +1,7 @@
 //! Frontend-independent, versioned local wardrobe. Selection is explicitly local:
 //! this module never calls an account service or changes a remote profile.
 use super::{Model, read_cape, read_file, read_skin};
+use crate::ha_launcher::tr;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -47,18 +48,36 @@ impl Library {
         let data = match std::fs::read(&path) {
             Ok(data) => data,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(_) => return Err("Could not read the local wardrobe.".into()),
+            Err(_) => {
+                return Err(tr(
+                    "starling.launcher.skins.wardrobe_read_failed",
+                    "Could not read the local wardrobe.",
+                ));
+            }
         };
         if data.len() > 2 * 1024 * 1024 {
-            return Err("The wardrobe index is too large.".into());
+            return Err(tr(
+                "starling.launcher.skins.wardrobe_index_too_large",
+                "The wardrobe index is too large.",
+            ));
         }
-        let mut value: Self =
-            serde_json::from_slice(&data).map_err(|_| "The wardrobe index is damaged.")?;
+        let mut value: Self = serde_json::from_slice(&data).map_err(|_| {
+            tr(
+                "starling.launcher.skins.wardrobe_index_damaged",
+                "The wardrobe index is damaged.",
+            )
+        })?;
         if value.schema != 1 {
-            return Err("This wardrobe needs a newer launcher.".into());
+            return Err(tr(
+                "starling.launcher.skins.wardrobe_needs_newer_launcher",
+                "This wardrobe needs a newer launcher.",
+            ));
         }
         if value.entries.iter().any(|e| !valid_id(&e.id)) {
-            return Err("The wardrobe contains an invalid image identifier.".into());
+            return Err(tr(
+                "starling.launcher.skins.wardrobe_invalid_image_id",
+                "The wardrobe contains an invalid image identifier.",
+            ));
         }
         let mut removed = Vec::new();
         value.entries.retain(|entry| {
@@ -94,17 +113,37 @@ impl Library {
         Ok(value)
     }
     pub fn save(&self, root: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(root).map_err(|_| "Could not create the wardrobe folder.")?;
-        let bytes =
-            serde_json::to_vec_pretty(self).map_err(|_| "Could not encode the wardrobe.")?;
-        std::fs::write(root.join("wardrobe.json.tmp"), bytes)
-            .map_err(|_| "Could not save the wardrobe.")?;
-        std::fs::rename(root.join("wardrobe.json.tmp"), root.join("wardrobe.json"))
-            .map_err(|_| "Could not replace the wardrobe index.".into())
+        std::fs::create_dir_all(root).map_err(|_| {
+            tr(
+                "starling.launcher.skins.wardrobe_folder_create_failed",
+                "Could not create the wardrobe folder.",
+            )
+        })?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(|_| {
+            tr(
+                "starling.launcher.skins.wardrobe_encode_failed",
+                "Could not encode the wardrobe.",
+            )
+        })?;
+        std::fs::write(root.join("wardrobe.json.tmp"), bytes).map_err(|_| {
+            tr(
+                "starling.launcher.skins.wardrobe_save_failed",
+                "Could not save the wardrobe.",
+            )
+        })?;
+        std::fs::rename(root.join("wardrobe.json.tmp"), root.join("wardrobe.json")).map_err(|_| {
+            tr(
+                "starling.launcher.skins.wardrobe_index_replace_failed",
+                "Could not replace the wardrobe index.",
+            )
+        })
     }
     pub fn image(root: &Path, id: &str) -> Result<PathBuf, String> {
         if !valid_id(id) {
-            return Err("Invalid wardrobe image identifier.".into());
+            return Err(tr(
+                "starling.launcher.skins.invalid_wardrobe_image_id",
+                "Invalid wardrobe image identifier.",
+            ));
         }
         Ok(root.join("images").join(format!("{id}.png")))
     }
@@ -123,13 +162,27 @@ impl Library {
         let mut output = std::io::Cursor::new(Vec::new());
         image
             .write_to(&mut output, image::ImageFormat::Png)
-            .map_err(|_| "Could not encode PNG.")?;
+            .map_err(|_| {
+                tr(
+                    "starling.launcher.skins.png_encode_failed",
+                    "Could not encode PNG.",
+                )
+            })?;
         let png = output.into_inner();
         let id = format!("{:x}", Sha256::digest(&png));
         let path = Self::image(root, &id)?;
-        std::fs::create_dir_all(path.parent().unwrap())
-            .map_err(|_| "Could not create image storage.")?;
-        std::fs::write(path, png).map_err(|_| "Could not keep this image.")?;
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|_| {
+            tr(
+                "starling.launcher.skins.image_storage_create_failed",
+                "Could not create image storage.",
+            )
+        })?;
+        std::fs::write(path, png).map_err(|_| {
+            tr(
+                "starling.launcher.skins.image_keep_failed",
+                "Could not keep this image.",
+            )
+        })?;
         if !self.entries.iter().any(|e| e.id == id && e.kind == kind) {
             self.entries.push(Entry {
                 id: id.clone(),
@@ -143,9 +196,13 @@ impl Library {
     pub fn import_file(&mut self, root: &Path, path: &Path, kind: Kind) -> Result<String, String> {
         self.import(
             root,
-            path.file_stem()
+            &path
+                .file_stem()
                 .and_then(|s| s.to_str())
-                .unwrap_or("Imported PNG"),
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    tr("starling.launcher.skins.imported_png_title", "Imported PNG")
+                }),
             kind,
             &read_file(path)?,
         )
@@ -158,7 +215,10 @@ impl Library {
         kind: Kind,
     ) -> Result<(), String> {
         if !self.entries.iter().any(|e| e.id == id && e.kind == kind) {
-            return Err("Choose an image from your gallery.".into());
+            return Err(tr(
+                "starling.launcher.skins.choose_gallery_image",
+                "Choose an image from your gallery.",
+            ));
         }
         let selection = self.selections.entry(account_key.into()).or_default();
         match kind {
@@ -197,13 +257,23 @@ impl Library {
         } else {
             cloud.is_some_and(|(_, s, _)| s)
         };
-        std::fs::create_dir_all(game_home).map_err(|_| "Could not create the game folder.")?;
+        std::fs::create_dir_all(game_home).map_err(|_| {
+            tr(
+                "starling.launcher.skins.game_folder_create_failed",
+                "Could not create the game folder.",
+            )
+        })?;
         let descriptor = serde_json::json!({"schema":1,"skin":skin,"cape":cape,"slim":slim,"hide_cape":selection.hide_cape});
         std::fs::write(
             game_home.join("horizon-appearance.json"),
             descriptor.to_string(),
         )
-        .map_err(|_| "Could not prepare the game's appearance.")?;
+        .map_err(|_| {
+            tr(
+                "starling.launcher.skins.appearance_prepare_failed",
+                "Could not prepare the game's appearance.",
+            )
+        })?;
         crate::ha_launcher::appearance::wear(
             game_home,
             own.as_deref(),

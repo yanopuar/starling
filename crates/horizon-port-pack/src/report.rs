@@ -230,13 +230,13 @@ fn old_layout(work: &Path, key: &str) -> OldLayout {
     }
     let recipes = match count("recipes_old_result") {
         0 => String::new(),
-        1 => "1 recipe result names `item`, which 26.3 skips; ".to_owned(),
-        n => format!("{n} recipe results name `item`, which 26.3 skips; "),
+        1 => "1 recipe result could not be upgraded and was left out; ".to_owned(),
+        n => format!("{n} recipe results could not be upgraded and were left out; "),
     };
     OldLayout::Renamed(format!(
-        "made for Minecraft 1.20 or older: {renamed} data files moved to 1.21's folder names, \
-         their JSON still 1.20's ({recipes}NBT in loot functions, ingredients and predicates \
-         not upgraded yet)"
+        "made for Minecraft 1.20 or older: {renamed} data files moved to 1.21's folder names \
+         and their JSON upgraded from 1.20's where the carry can ({recipes}what needs its \
+         code does not run)"
     ))
 }
 

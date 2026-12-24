@@ -1,4 +1,5 @@
 //! A native Rust installer and version screen, sharing the game's Vulkan renderer.
+use super::{LANGUAGES, language_code, set_language, tr, trf};
 use crate::ha_launcher::catalog::{Catalog, Page};
 use crate::ha_launcher::game::{self, Renderer};
 use crate::ha_launcher::skin_head::AvatarHead as _;
@@ -141,7 +142,10 @@ impl Launcher {
             if let Err(error) = catalog.config.save(&home) {
                 log::warn!("Could not save graphics recovery choice: {error}");
             }
-            catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
+            catalog.status = tr(
+                "starling.launcher.settings.renderer.previous_vulkan_interrupted",
+                "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.",
+            );
         }
         crate::ha_launcher::configure_input_mode(catalog.config.input_host);
         crate::ha_launcher::device_runtime::configure(catalog.config.device);
@@ -616,11 +620,17 @@ impl ApplicationHandler for Launcher {
                     // The share sheet, as the game's Diagnostics opens it: the report is in the
                     // app's own files, which the player can't reach otherwise.
                     let _ = crate::android::share_diagnostic(&name);
-                    format!(
-                        "Saved {name} in Reports. Review the ZIP before sharing; nothing was uploaded."
+                    trf(
+                        "starling.launcher.settings.diagnostics.saved_in_reports",
+                        "Saved %s in Reports. Review the ZIP before sharing; nothing was uploaded.",
+                        &[&name],
                     )
                 }
-                Err(error) => format!("Diagnostic export failed: {error}"),
+                Err(error) => trf(
+                    "starling.launcher.settings.diagnostics.export_failed",
+                    "Diagnostic export failed: %s",
+                    &[&error],
+                ),
             };
         }
         crate::ha_launcher::platform::poll_gamepad_connections();
@@ -640,7 +650,10 @@ impl ApplicationHandler for Launcher {
             if let Err(error) = result {
                 let message = error.to_string();
                 if message.contains("Dns Failed") || message.contains("lookup address") {
-                    self.fail("Minecraft download interrupted: DNS could not resolve the download host. Check your connection, VPN or Private DNS, then retry Download. Completed files are kept.");
+                    self.fail(tr(
+                        "starling.launcher.catalog.download.dns_interrupted",
+                        "Minecraft download interrupted: DNS could not resolve the download host. Check your connection, VPN or Private DNS, then retry Download. Completed files are kept.",
+                    ));
                 } else {
                     self.fail(error);
                 }
@@ -677,7 +690,13 @@ impl ApplicationHandler for Launcher {
             }
         }
         for result in crate::ha_launcher::gallery::poll() {
-            self.catalog.status = result.unwrap_or_else(|e| format!("File export failed: {e}"));
+            self.catalog.status = result.unwrap_or_else(|e| {
+                trf(
+                    "starling.launcher.gallery.export.failed",
+                    "File export failed: %s",
+                    &[&e],
+                )
+            });
         }
         if self.login.poll() {
             self.refresh_wardrobe_account();

@@ -161,14 +161,32 @@ pub(crate) mod client {
                 Self::Controls,
                 Self::Finalize,
             ];
-            pub fn label(self) -> &'static str {
+            pub fn label(self) -> String {
                 match self {
-                    Self::Metadata => "Checking Minecraft version",
-                    Self::Download => "Downloading game resources and sound",
-                    Self::Extract => "Unpacking verified files",
-                    Self::WorldData => "Preparing worlds and registries",
-                    Self::Controls => "Downloading touch controls",
-                    Self::Finalize => "Finishing installation",
+                    Self::Metadata => super::super::tr(
+                        "starling.launcher.setup.stage.metadata",
+                        "Checking Minecraft version",
+                    ),
+                    Self::Download => super::super::tr(
+                        "starling.launcher.setup.stage.download",
+                        "Downloading game resources and sound",
+                    ),
+                    Self::Extract => super::super::tr(
+                        "starling.launcher.setup.stage.extract",
+                        "Unpacking verified files",
+                    ),
+                    Self::WorldData => super::super::tr(
+                        "starling.launcher.setup.stage.world_data",
+                        "Preparing worlds and registries",
+                    ),
+                    Self::Controls => super::super::tr(
+                        "starling.launcher.setup.stage.controls",
+                        "Downloading touch controls",
+                    ),
+                    Self::Finalize => super::super::tr(
+                        "starling.launcher.setup.stage.finalize",
+                        "Finishing installation",
+                    ),
                 }
             }
         }
@@ -237,6 +255,96 @@ thread_local! {
 }
 
 pub(crate) const PUBLIC_BUILD: bool = true;
+
+/// The launcher's text, through the game's language table (`starling.launcher.*` keys in
+/// `assets/horizon/lang/`): the translation, or `fallback` (the English the key holds) where a
+/// language has none. The language is loaded in [`run`] from the chosen instance's `options.txt`
+/// `lang` — the same record the game reads and writes — or, on a first start with no record,
+/// from the phone's locale (`Settings::load`).
+pub(crate) fn tr(key: &str, fallback: &str) -> String {
+    horizon_client::lang::get_or(key, fallback)
+}
+
+/// [`tr`] with `%s` arguments, in order (`%1$s` also reads the first, and so on): a whole
+/// sentence in the table, never half-sentences joined around a value.
+pub(crate) fn trf(key: &str, fallback: &str, args: &[&dyn std::fmt::Display]) -> String {
+    if horizon_client::lang::has(key) {
+        return horizon_client::lang::tr(key, args);
+    }
+    let mut out = String::with_capacity(fallback.len());
+    let mut rest = fallback;
+    let mut next = 0;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 1..];
+        if let Some(tail) = tail.strip_prefix('%') {
+            out.push('%');
+            rest = tail;
+            continue;
+        }
+        let digits: usize = tail.bytes().take_while(u8::is_ascii_digit).count();
+        let (index, tail) = if digits > 0 && tail[digits..].starts_with("$s") {
+            (
+                tail[..digits]
+                    .parse::<usize>()
+                    .unwrap_or(0)
+                    .saturating_sub(1),
+                &tail[digits + 2..],
+            )
+        } else if let Some(tail) = tail.strip_prefix('s') {
+            let index = next;
+            next += 1;
+            (index, tail)
+        } else {
+            out.push('%');
+            rest = tail;
+            continue;
+        };
+        if let Some(arg) = args.get(index) {
+            out.push_str(&arg.to_string());
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The languages the launcher's settings offer before the game's resources exist: the tables
+/// compiled in (`assets/horizon/lang/`), by their own names. The game itself offers every
+/// vanilla language once setup has prepared them; a code picked there that is not listed here
+/// still loads here, and the chooser shows it as the current one.
+pub(crate) const LANGUAGES: &[(&str, &str)] = &[
+    ("en_us", "English (US)"),
+    ("zh_cn", "简体中文"),
+    ("zh_tw", "繁體中文"),
+    ("ja_jp", "日本語"),
+    ("ko_kr", "한국어"),
+    ("ru_ru", "Русский"),
+    ("pt_br", "Português (Brasil)"),
+    ("de_de", "Deutsch"),
+    ("fr_fr", "Français"),
+    ("es_es", "Español"),
+];
+
+/// The language the launcher reads now, as a code (`en_us`, `zh_cn`, …).
+pub(crate) fn language_code() -> String {
+    horizon_client::lang::code()
+}
+
+/// Loads `code`'s compiled-in table as the launcher's language.
+fn load_language(code: &str) {
+    horizon_client::lang::set(horizon_client::lang::Language::load(&[], code));
+}
+
+/// The settings' language choice: written to the chosen instance's `options.txt` `lang` (the
+/// game's own record, so the game opens in it and its Options → Language shows it), and loaded
+/// here at once.
+pub(crate) fn set_language(home: &Path, code: &str) {
+    catalog::Config::load(home).update_game_settings(home, |settings| {
+        settings.language = code.to_owned();
+    });
+    load_language(code);
+}
 
 pub(crate) fn keyboard_mouse_input() -> bool {
     client::android_runtime::active_input() == catalog::InputHost::KeyboardMouse
@@ -323,7 +431,10 @@ pub fn play(installed: bool) -> Result<(), String> {
     };
     if !crate::android::call_restart(&message) {
         let _ = std::fs::remove_file(marker);
-        return Err("Android could not start Starling. Try again.".into());
+        return Err(tr(
+            "starling.launcher.home.restart_failed",
+            "Android could not start Starling. Try again.",
+        ));
     }
     Ok(())
 }
@@ -391,6 +502,10 @@ pub fn run(app: AndroidApp, home: PathBuf) {
     use winit::event_loop::EventLoop;
     use winit::platform::android::EventLoopBuilderExtAndroid;
     backend::initialize(home.clone());
+    // The launcher's language: the chosen instance's `options.txt` `lang`, or the phone's
+    // locale on a first start (`Settings::load`). Only the compiled-in tables: the prepared
+    // resources may not exist yet, and the launcher's own keys live there.
+    load_language(&catalog::Config::load(&home).game_settings(&home).language);
     APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
     let mut launcher = launcher::Launcher::new(home);
     let result = EventLoop::builder()

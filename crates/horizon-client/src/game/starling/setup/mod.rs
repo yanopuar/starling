@@ -218,7 +218,11 @@ fn step(setup: &Setup, failure: &str) -> Step {
         return Step::Done;
     }
     if setup.prepared && preparer::stage() == Stage::Idle {
-        return Step::Failed(format!("The prepared game files did not load: {failure}"));
+        return Step::Failed(ltrf(
+            "starling.launcher.setup.error.prepared_failed",
+            "The prepared game files did not load: %s",
+            &[&failure],
+        ));
     }
     match preparer::stage() {
         Stage::Java(done, total, started) => return Step::Java(done, total, Some(started)),
@@ -350,68 +354,116 @@ fn transfer_details(
     elapsed: std::time::Duration,
     stalled: bool,
 ) -> String {
-    let mut details = format!("{} elapsed", duration(elapsed.as_secs()));
+    let mut details = ltrf(
+        "starling.launcher.setup.transfer.elapsed",
+        "%s elapsed",
+        &[&duration(elapsed.as_secs())],
+    );
     if stalled {
-        details.push_str(" · Waiting for the next file to finish");
+        details.push_str(" · ");
+        details.push_str(&ltr(
+            "starling.launcher.setup.transfer.waiting",
+            "Waiting for the next file to finish",
+        ));
     } else if received > 0 && elapsed.as_secs() >= 3 {
         let rate = received as f64 / elapsed.as_secs_f64();
         let remaining = duration((remaining as f64 / rate).ceil() as u64);
-        details = format!(
-            "{:.2} MB/s avg · {details} · ~{remaining} left",
-            rate / 1_000_000.0
+        details = ltrf(
+            "starling.launcher.setup.transfer.rate",
+            "%s MB/s avg · %s · ~%s left",
+            &[&format!("{:.2}", rate / 1_000_000.0), &details, &remaining],
         );
     }
     details
 }
 
 /// What the step says: title, body, and the line under it.
-fn texts(step: &Step) -> (&'static str, String, Option<String>) {
+fn texts(step: &Step) -> (String, String, Option<String>) {
     match step {
         #[cfg(target_os = "android")]
         Step::Folder(stage) => {
             let [title, body, ..] = super::files_offer::texts(*stage);
-            (title, body.into(), None)
+            (title.to_owned(), body.into(), None)
         }
         #[cfg(target_os = "android")]
         Step::Horizon(false) => (
-            "Coming from Horizon Android?",
-            "Horizon Android is part of Starling now: bring your worlds and resource packs over. \
-             Close Horizon Android first, then, in the folder that opens, tap Use this folder and \
-             Allow."
-                .into(),
-            Some("They are copied: Horizon Android keeps its own.".into()),
+            ltr(
+                "starling.launcher.setup.horizon.title",
+                "Coming from Horizon Android?",
+            ),
+            ltr(
+                "starling.launcher.setup.horizon.body",
+                "Horizon Android is part of Starling now: bring your worlds and resource packs over. Close Horizon Android first, then, in the folder that opens, tap Use this folder and Allow.",
+            ),
+            Some(ltr(
+                "starling.launcher.setup.horizon.note",
+                "They are copied: Horizon Android keeps its own.",
+            )),
         ),
         #[cfg(target_os = "android")]
         Step::Horizon(true) => (
-            "Coming from Horizon Android?",
-            "Your worlds and resource packs are on their way: the note at the top says what each \
-             one added. Tap Next when they are in."
-                .into(),
+            ltr(
+                "starling.launcher.setup.horizon.title",
+                "Coming from Horizon Android?",
+            ),
+            ltr(
+                "starling.launcher.setup.horizon.body_importing",
+                "Your worlds and resource packs are on their way: the note at the top says what each one added. Tap Next when they are in.",
+            ),
             None,
         ),
-        Step::Start => ("Set up Starling", tr("setup.intro"), None),
+        Step::Start => (
+            ltr("starling.launcher.setup.title", "Set up Starling"),
+            tr("setup.intro"),
+            None,
+        ),
         Step::Offline => (
-            "Are you sure?",
-            "You will not be able to play on most servers! We highly recommend signing in with \
-             Microsoft."
-                .into(),
+            ltr("starling.launcher.setup.offline.title", "Are you sure?"),
+            ltr(
+                "starling.launcher.setup.offline.body",
+                "You will not be able to play on most servers! We highly recommend signing in with Microsoft.",
+            ),
             None,
         ),
-        Step::Talking(message) => ("Set up Starling", message.clone(), None),
-        Step::AccountForm => ("Set up Starling", String::new(), None),
+        Step::Talking(message) => (
+            ltr("starling.launcher.setup.title", "Set up Starling"),
+            message.clone(),
+            None,
+        ),
+        Step::AccountForm => (
+            ltr("starling.launcher.setup.title", "Set up Starling"),
+            String::new(),
+            None,
+        ),
         Step::Code { link, .. } => (
-            "Sign in with Microsoft",
-            format!("On {link}, enter this code:"),
+            ltr(
+                "starling.launcher.setup.code.title",
+                "Sign in with Microsoft",
+            ),
+            ltrf(
+                "starling.launcher.setup.code.body",
+                "On %s, enter this code:",
+                &[&link],
+            ),
             Some(tr("waiting_browser")),
         ),
         Step::CheckingFiles => (
-            "Checking game files",
-            "Checking the version and asset list.".into(),
+            tr("files_checking"),
+            ltr(
+                "starling.launcher.setup.checking.body",
+                "Checking the version and asset list.",
+            ),
             None,
         ),
         Step::Download(progress) => (
-            "Downloading the game",
-            "From Mojang's servers, checked file by file.".into(),
+            ltr(
+                "starling.launcher.setup.download.title",
+                "Downloading the game",
+            ),
+            ltr(
+                "starling.launcher.setup.download.body",
+                "From Mojang's servers, checked file by file.",
+            ),
             Some(if let Some(started) = progress.transfer_started {
                 let stalled = progress
                     .last_transfer
@@ -425,51 +477,92 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
                     started.elapsed(),
                     stalled,
                 );
-                format!(
-                    "{} of {} MB · {} of {} files\n{details}",
-                    mb(progress.bytes),
-                    mb(progress.bytes_total),
-                    progress.files,
-                    progress.files_total
+                ltrf(
+                    "starling.launcher.setup.download.progress",
+                    "%s of %s MB · %s of %s files\n%s",
+                    &[
+                        &mb(progress.bytes),
+                        &mb(progress.bytes_total),
+                        &progress.files,
+                        &progress.files_total,
+                        &details,
+                    ],
                 )
             } else {
-                format!(
-                    "Checking existing files · {} of {}",
-                    progress.files, progress.files_total
+                ltrf(
+                    "starling.launcher.setup.download.checking_existing",
+                    "Checking existing files · %s of %s",
+                    &[&progress.files, &progress.files_total],
                 )
             }),
         ),
         Step::Java(done, total, started) => (
-            "Downloading Java",
-            "Java is needed to prepare the game files on this device.".into(),
+            ltr("starling.launcher.setup.java.title", "Downloading Java"),
+            ltr(
+                "starling.launcher.setup.java.body",
+                "Java is needed to prepare the game files on this device.",
+            ),
             started.map(|started| {
-                format!(
-                    "{} of {} MB\n{}",
-                    mb(*done),
-                    mb(*total),
-                    transfer_details(*done, total.saturating_sub(*done), started.elapsed(), false)
+                ltrf(
+                    "starling.launcher.setup.java.progress",
+                    "%s of %s MB\n%s",
+                    &[
+                        &mb(*done),
+                        &mb(*total),
+                        &transfer_details(
+                            *done,
+                            total.saturating_sub(*done),
+                            started.elapsed(),
+                            false,
+                        ),
+                    ],
                 )
             }),
         ),
-        Step::Unpacking => ("Preparing the game", "Unpacking Java.".into(), None),
+        Step::Unpacking => (
+            ltr(
+                "starling.launcher.setup.preparing.title",
+                "Preparing the game",
+            ),
+            ltr("starling.launcher.setup.unpacking.body", "Unpacking Java."),
+            None,
+        ),
         Step::Preparing(line) => (
-            "Preparing the game",
-            "This takes a few minutes. Keep Starling open.".into(),
+            ltr(
+                "starling.launcher.setup.preparing.title",
+                "Preparing the game",
+            ),
+            ltr(
+                "starling.launcher.setup.preparing.body",
+                "This takes a few minutes. Keep Starling open.",
+            ),
             Some(line.clone()),
         ),
         #[cfg(target_os = "android")]
         Step::StartupScreen { error, .. } => (
-            "Starling is ready",
-            "Open the launcher or go straight to the game. Starling remembers your choice. Change it anytime in Settings > Launcher."
-                .into(),
+            ltr("starling.launcher.setup.startup.title", "Starling is ready"),
+            ltr(
+                "starling.launcher.setup.startup.body",
+                "Open the launcher or go straight to the game. Starling remembers your choice. Change it anytime in Settings > Launcher.",
+            ),
             error.clone(),
         ),
         Step::Done => (
-            "Starting Starling",
-            "The game files are ready.".into(),
+            ltr("starling.launcher.setup.done.title", "Starting Starling"),
+            ltr(
+                "starling.launcher.setup.done.body",
+                "The game files are ready.",
+            ),
             None,
         ),
-        Step::Failed(e) | Step::SignInFailed(e) => ("Something went wrong", e.clone(), None),
+        Step::Failed(e) | Step::SignInFailed(e) => (
+            ltr(
+                "starling.launcher.setup.failed.title",
+                "Something went wrong",
+            ),
+            e.clone(),
+            None,
+        ),
     }
 }
 
@@ -486,7 +579,9 @@ fn fraction(step: &Step) -> Option<f32> {
 
 /// The buttons, the main one first (drawn on the right).
 fn buttons(step: &Step) -> Vec<(String, Action)> {
-    let literal = |text: &str, action| (text.to_owned(), action);
+    // Only the Android folder offer below uses it.
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+    let literal = |text: &str, action: Action| (text.to_owned(), action);
     match step {
         #[cfg(target_os = "android")]
         Step::Folder(stage) => {
@@ -498,18 +593,36 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
         }
         #[cfg(target_os = "android")]
         Step::Horizon(false) => vec![
-            literal("Bring them over", Action::Horizon),
-            literal("Skip", Action::HorizonDone),
+            (
+                ltr("starling.launcher.setup.horizon.bring", "Bring them over"),
+                Action::Horizon,
+            ),
+            (
+                ltr("starling.launcher.setup.horizon.skip", "Skip"),
+                Action::HorizonDone,
+            ),
         ],
         #[cfg(target_os = "android")]
         Step::Horizon(true) => vec![
-            literal("Next", Action::HorizonDone),
-            literal("Pick the folder again", Action::Horizon),
+            (tr("next"), Action::HorizonDone),
+            (
+                ltr(
+                    "starling.launcher.setup.horizon.pick_again",
+                    "Pick the folder again",
+                ),
+                Action::Horizon,
+            ),
         ],
         #[cfg(target_os = "android")]
         Step::StartupScreen { .. } => vec![
-            literal("Game", Action::FinishOnboarding(true)),
-            literal("Launcher", Action::FinishOnboarding(false)),
+            (
+                ltr("starling.launcher.setup.startup.game", "Game"),
+                Action::FinishOnboarding(true),
+            ),
+            (
+                horizon_client::lang::get_or("starling.launcher.button", "Launcher"),
+                Action::FinishOnboarding(false),
+            ),
         ],
         Step::Start => vec![
             (tr("setup.microsoft"), Action::SignIn),
@@ -528,23 +641,70 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
         ],
         Step::Talking(_) => vec![(tr("cancel"), Action::CancelSignIn)],
         Step::Failed(_) => vec![
-            literal("Try again", Action::Retry),
+            (
+                ltr("starling.launcher.setup.try_again", "Try again"),
+                Action::Retry,
+            ),
             (tr("setup.import"), Action::Pick),
         ],
         Step::SignInFailed(_) => vec![
-            literal("Try again", Action::Retry),
+            (
+                ltr("starling.launcher.setup.try_again", "Try again"),
+                Action::Retry,
+            ),
             (tr("back"), Action::AccountBack),
             (tr("setup.offline_title"), Action::Offline),
         ],
         step if waiting(step) => vec![
-            literal("Go fishing", Action::Fish),
-            literal("Settings", Action::Settings),
+            (
+                ltr("starling.launcher.setup.go_fishing", "Go fishing"),
+                Action::Fish,
+            ),
+            (
+                ltr("starling.launcher.setup.settings", "Settings"),
+                Action::Settings,
+            ),
         ],
         _ => Vec::new(),
     }
 }
 fn tr(key: &str) -> String {
     horizon_client::lang::get(&format!("starling.account.{key}"))
+}
+/// Visible text through the game's language table (`starling.launcher.*` keys): the translation,
+/// or `fallback` (the English the key holds) where a language has none.
+fn ltr(key: &str, fallback: &str) -> String {
+    horizon_client::lang::get_or(key, fallback)
+}
+
+/// [`ltr`] with `%s` arguments in order: a whole sentence in the table, never half-sentences
+/// joined around a value. The fallback reads the same `%s` places.
+fn ltrf(key: &str, fallback: &str, args: &[&dyn std::fmt::Display]) -> String {
+    if horizon_client::lang::has(key) {
+        return horizon_client::lang::tr(key, args);
+    }
+    let mut out = String::with_capacity(fallback.len());
+    let mut rest = fallback;
+    let mut next = 0;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 1..];
+        if let Some(tail) = tail.strip_prefix('%') {
+            out.push('%');
+            rest = tail;
+        } else if let Some(tail) = tail.strip_prefix('s') {
+            if let Some(arg) = args.get(next) {
+                out.push_str(&arg.to_string());
+            }
+            next += 1;
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Words of `text` in lines no wider than `max` dp; a word wider than that (a path) is cut where
@@ -765,7 +925,14 @@ impl Loading {
         };
         ui.rounded(x, y, card_w, card_h, 14.0, card);
         ui.border(x, y, card_w, card_h, 14.0, color::border());
-        ui.text(Face::Semibold, 18.0, x + pad, y + pad, color::text(), title);
+        ui.text(
+            Face::Semibold,
+            18.0,
+            x + pad,
+            y + pad,
+            color::text(),
+            &title,
+        );
         let mut ty = y + pad + 26.0 + 12.0;
         for line in &lines {
             ui.text(Face::Regular, 14.0, x + pad, ty, color::MUTED, line);
@@ -874,7 +1041,7 @@ impl Loading {
                 rect[0] + rect[2] / 2.0,
                 rect[1] + 9.0,
                 color::text(),
-                "Back",
+                &tr("back"),
             );
             drawn[0] = Some((rect, Action::Back));
         }

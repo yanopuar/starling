@@ -26,6 +26,14 @@ pub fn set_shared_folder(folder: PathBuf) {
     let _ = SHARED_FOLDER.set(folder);
 }
 
+/// The system's preferred locale tag (`zh-Hans-CN`), from
+/// `StarlingActivity.onSystemLocale` before the game's thread starts.
+static SYSTEM_LOCALE: OnceLock<String> = OnceLock::new();
+
+pub fn set_system_locale(tag: String) {
+    let _ = SYSTEM_LOCALE.set(tag);
+}
+
 /// The native mods this start opened from their own libraries (Compile v2's folder, android_lib.rs),
 /// by id: the Mods page's top says them.
 static NATIVE_LIBS_OPENED: OnceLock<Vec<&'static str>> = OnceLock::new();
@@ -1572,6 +1580,11 @@ pub fn main(
     unsafe {
         std::env::set_var("HORIZON_HOME", &home);
         std::env::set_var("HORIZON_PRIVATE", &private);
+        // The first start's language follows the phone's (settings.rs reads
+        // it only while options.txt records no `lang` of its own).
+        if let Some(tag) = SYSTEM_LOCALE.get() {
+            std::env::set_var("HORIZON_SYSTEM_LOCALE", tag);
+        }
         for (name, value) in &env {
             std::env::set_var(name, value);
         }

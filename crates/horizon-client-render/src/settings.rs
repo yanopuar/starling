@@ -440,28 +440,46 @@ impl Settings {
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
             .unwrap_or_default();
         let keypad = crate::keypad::Settings::load(&path.with_file_name("horizon-keypad.json"));
-        let mut settings = match fs::read(path) {
+        let (mut settings, language_recorded) = match fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 extras.read_old_options(&extras_text, &text);
+                let recorded = text.lines().any(|line| line.starts_with("lang:"));
+                (
+                    Self {
+                        horizon,
+                        controller,
+                        keypad,
+                        extras,
+                        mods,
+                        ..Self::parse(&text)
+                    },
+                    recorded,
+                )
+            }
+            Err(_) => (
                 Self {
                     horizon,
                     controller,
                     keypad,
                     extras,
                     mods,
-                    ..Self::parse(&text)
-                }
-            }
-            Err(_) => Self {
-                horizon,
-                controller,
-                keypad,
-                extras,
-                mods,
-                ..Self::default()
-            },
+                    ..Self::default()
+                },
+                false,
+            ),
         };
+        // First start only: no `lang` recorded yet, so the platform's system
+        // locale (Android passes it in `HORIZON_SYSTEM_LOCALE`, android.rs)
+        // picks the language. A recorded choice is never overridden; the
+        // pick is written back with the next save like any other.
+        if !language_recorded
+            && let Ok(locale) = std::env::var("HORIZON_SYSTEM_LOCALE")
+            && !locale.is_empty()
+        {
+            settings.language =
+                crate::lang::system_language_code(&locale, crate::lang::KNOWN_CODES);
+        }
         // Horizon's own key bindings live in horizon-extras.txt, not in options.txt.
         let emote = settings.extras.emote_key.clone();
         settings.keys.set("key.emote", &emote);

@@ -12,7 +12,7 @@
 //! `id`. Clicks run the same layout with [`Ui::dry`] and read [`Ui::hit`]: one
 //! function draws and hit-tests, so they never disagree.
 use crate::hud::{HudAtlas, HudBatch, Rect};
-use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _};
+use ab_glyph::{Font as _, FontRef, FontVec, PxScale, ScaleFont as _};
 use std::{cell::RefCell, collections::HashMap, path::Path};
 
 /// A Horizon-only preference from `horizon.txt` beside `options.txt`
@@ -141,6 +141,71 @@ const TEST_FONTS: Option<horizon_client_render::menu_style::Fonts> =
     });
 struct Fonts {
     faces: [FontRef<'static>; 4],
+    /// The system font Geist's missing glyphs fall back to ([`system_fallback`]).
+    fallback: Option<&'static FontVec>,
+}
+/// Where Android keeps a CJK-capable system font, likeliest first. Geist has
+/// no CJK, and before the resources are prepared the pack font is a hand-drawn
+/// ASCII atlas, so without this the setup and launcher screens draw Chinese
+/// (and Japanese/Korean) as boxes. `HORIZON_FALLBACK_FONT` names a file of
+/// the player's own instead, on any platform.
+const FALLBACK_FONT_PATHS: &[&str] = &[
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansCJKsc-Regular.otf",
+    "/system/fonts/NotoSansSC-Regular.otf",
+    "/system/fonts/NotoSansHans-Regular.otf",
+    "/system/fonts/NotoSansTC-Regular.otf",
+    "/system/fonts/NotoSansHant-Regular.otf",
+    "/product/fonts/NotoSansCJK-Regular.ttc",
+    "/system/fonts/DroidSansFallback.ttf",
+];
+/// The system fallback font, read once for the process. A collection
+/// (`.ttc`) is opened at the face the system locale reads: Android's
+/// NotoSansCJK orders its faces Japanese, Korean, Simplified, Traditional,
+/// Hong Kong. A face without the locale's own script is passed over.
+pub(crate) fn system_fallback() -> Option<&'static FontVec> {
+    static FALLBACK: std::sync::OnceLock<Option<FontVec>> = std::sync::OnceLock::new();
+    FALLBACK
+        .get_or_init(|| {
+            let locale = std::env::var("HORIZON_SYSTEM_LOCALE").unwrap_or_default();
+            let own = std::env::var_os("HORIZON_FALLBACK_FONT")
+                .map(std::path::PathBuf::from)
+                .into_iter()
+                .collect::<Vec<_>>();
+            let paths: Vec<&Path> = own
+                .iter()
+                .map(std::path::PathBuf::as_path)
+                .chain(FALLBACK_FONT_PATHS.iter().map(Path::new))
+                .collect();
+            load_fallback(&paths, &locale)
+        })
+        .as_ref()
+}
+/// The first of `paths` that opens as a font holding the locale's script.
+fn load_fallback(paths: &[&Path], locale: &str) -> Option<FontVec> {
+    let locale = locale.to_ascii_lowercase();
+    let (probe, order): (char, &[u32]) = if locale.starts_with("ja") {
+        ('あ', &[0, 2, 3, 4, 1])
+    } else if locale.starts_with("ko") {
+        ('한', &[1, 2, 3, 4, 0])
+    } else if locale.contains("hant") || ["-tw", "-hk", "-mo"].iter().any(|r| locale.contains(r)) {
+        ('中', &[3, 4, 2, 0, 1])
+    } else {
+        ('中', &[2, 3, 4, 0, 1])
+    };
+    for path in paths {
+        let Ok(data) = std::fs::read(path) else {
+            continue;
+        };
+        for &index in order {
+            if let Ok(font) = FontVec::try_from_vec_and_index(data.clone(), index)
+                && font.glyph_id(probe).0 != 0
+            {
+                return Some(font);
+            }
+        }
+    }
+    None
 }
 impl Fonts {
     /// The faces given in `menu_style`; none given, none (unit tests take the design system's).
@@ -156,6 +221,7 @@ impl Fonts {
                 f(given.semibold),
                 f(given.mono),
             ],
+            fallback: system_fallback(),
         })
     }
     fn face(&self, f: Face) -> &FontRef<'static> {
@@ -166,6 +232,17 @@ impl Fonts {
         let font = self.face(f);
         let upem = font.units_per_em().unwrap_or(1000.0);
         PxScale::from(px * font.height_unscaled() / upem)
+    }
+    /// The fallback's scale for an em size in pixels, as [`Fonts::scale`].
+    fn fallback_scale(&self, px: f32) -> Option<PxScale> {
+        let font = self.fallback?;
+        let upem = font.units_per_em().unwrap_or(1000.0);
+        Some(PxScale::from(px * font.height_unscaled() / upem))
+    }
+    /// The fallback's glyph for a character Geist lacks, if it has one.
+    fn fallback_glyph(&self, ch: char) -> Option<ab_glyph::GlyphId> {
+        let id = self.fallback?.glyph_id(ch);
+        (id.0 != 0).then_some(id)
     }
 }
 /// `text` without its `§` formatting codes (`StringDecomposer.iterateFormatted`
@@ -186,6 +263,8 @@ pub(crate) fn unformatted(text: &str) -> impl Iterator<Item = char> + '_ {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Glyph(Face, u16, u16),
+    /// A glyph of the system fallback font, by its own id.
+    Fallback(u16, u16),
     /// A quarter disc (`false`) or a 1px quarter ring of this radius in pixels.
     Corner(u16, bool),
 }
@@ -299,9 +378,19 @@ impl Cache {
             h,
         })
     }
-    fn glyph(&mut self, atlas: &HudAtlas, face: Face, id: ab_glyph::GlyphId, px: f32) -> Cached {
+    /// A glyph rasterized and cached; `face` is None for the system fallback.
+    fn glyph(
+        &mut self,
+        atlas: &HudAtlas,
+        face: Option<Face>,
+        id: ab_glyph::GlyphId,
+        px: f32,
+    ) -> Cached {
         let size = (px * 4.0).round() as u16;
-        let key = Key::Glyph(face, id.0, size);
+        let key = match face {
+            Some(face) => Key::Glyph(face, id.0, size),
+            None => Key::Fallback(id.0, size),
+        };
         if let Some(c) = self.entries.get(&key) {
             return *c;
         }
@@ -312,9 +401,20 @@ impl Cache {
                 top: 0.0,
             };
         };
-        let scale = fonts.scale(face, f32::from(size) / 4.0);
-        let glyph = id.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
-        let made = match fonts.face(face).outline_glyph(glyph) {
+        let em = f32::from(size) / 4.0;
+        let outline =
+            match face {
+                Some(face) => fonts.face(face).outline_glyph(
+                    id.with_scale_and_position(fonts.scale(face, em), ab_glyph::point(0.0, 0.0)),
+                ),
+                None => fonts.fallback.and_then(|font| {
+                    font.outline_glyph(id.with_scale_and_position(
+                        fonts.fallback_scale(em)?,
+                        ab_glyph::point(0.0, 0.0),
+                    ))
+                }),
+            };
+        let made = match outline {
             Some(outline) => {
                 let b = outline.px_bounds();
                 let (w, h) = (b.width() as u32, b.height() as u32);
@@ -543,8 +643,10 @@ impl<'a> Ui<'a> {
     // ---- text ----
     /// `text` laid out at `px` pixels to the em: its advance in physical pixels.
     /// `§` codes are dropped (the design system keeps its own colours). A
-    /// character Geist lacks, such as a pack's private-use icon, is the
-    /// resource pack's default-font glyph: vanilla's 9px line scaled onto
+    /// character Geist lacks is the system fallback font's glyph where it has
+    /// one (CJK, before the resources exist), else, such as a pack's
+    /// private-use icon, the resource pack's default-font glyph: vanilla's
+    /// 9px line scaled onto
     /// Geist's, or at GUI scale as the pack draws it when every character is
     /// such a glyph (a picture title).
     ///
@@ -570,10 +672,12 @@ impl<'a> Ui<'a> {
                 let f = fonts.face(face).as_scaled(scale);
                 let (ascent, descent) = (f.ascent(), f.descent());
                 let all_pack = unformatted(text).all(|ch| {
-                    (!ch.is_whitespace() && fonts.face(face).glyph_id(ch).0 == 0)
-                        .then(|| atlas.font.glyph(ch))
-                        .filter(|g| g.rect.is_some() || g.right <= 0.0)
-                        .is_some()
+                    (!ch.is_whitespace()
+                        && fonts.face(face).glyph_id(ch).0 == 0
+                        && fonts.fallback_glyph(ch).is_none())
+                    .then(|| atlas.font.glyph(ch))
+                    .filter(|g| g.rect.is_some() || g.right <= 0.0)
+                    .is_some()
                 });
                 (ascent, descent, scale, all_pack)
             };
@@ -586,6 +690,39 @@ impl<'a> Ui<'a> {
             };
             let (mut pen, mut prev) = (0.0, None);
             for ch in unformatted(text) {
+                // Geist lacks it but the system font has it (CJK): that glyph,
+                // on Geist's baseline, at the same em size.
+                let fallback = (!ch.is_whitespace()
+                    && c.fonts
+                        .as_ref()
+                        .is_some_and(|f| f.face(face).glyph_id(ch).0 == 0))
+                .then(|| c.fonts.as_ref().and_then(|f| f.fallback_glyph(ch)))
+                .flatten();
+                if let Some(id) = fallback {
+                    let advance = c
+                        .fonts
+                        .as_ref()
+                        .and_then(|f| {
+                            let scale = f.fallback_scale(px)?;
+                            Some(f.fallback?.as_scaled(scale).h_advance(id))
+                        })
+                        .unwrap_or(px);
+                    if let Some(base) = baseline {
+                        let g = c.glyph(atlas, None, id, px);
+                        if let Some(rect) = g.rect {
+                            emit(
+                                (pen + g.left).round(),
+                                base + g.top,
+                                rect.w as f32,
+                                rect.h as f32,
+                                rect,
+                            );
+                        }
+                    }
+                    pen += advance;
+                    prev = None;
+                    continue;
+                }
                 let is_pack = !ch.is_whitespace()
                     && c.fonts
                         .as_ref()
@@ -623,7 +760,7 @@ impl<'a> Ui<'a> {
                 if let Some(base) = baseline
                     && !ch.is_whitespace()
                 {
-                    let g = c.glyph(atlas, face, id, px);
+                    let g = c.glyph(atlas, Some(face), id, px);
                     if let Some(rect) = g.rect {
                         emit(
                             (pen + g.left).round(),
@@ -824,6 +961,30 @@ fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_font_opens_a_cjk_collection() {
+        // The desktop this runs on may have no CJK font; Android always does.
+        let candidates = [
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/system/fonts/NotoSansCJK-Regular.ttc",
+        ];
+        let Some(path) = candidates.iter().map(Path::new).find(|p| p.exists()) else {
+            return;
+        };
+        let font = load_fallback(&[path], "zh-Hans-CN").expect("a CJK face");
+        let id = font.glyph_id('中');
+        assert_ne!(id.0, 0);
+        // Its outline rasterizes: CFF collections included.
+        let outline = font
+            .outline_glyph(
+                id.with_scale_and_position(PxScale::from(32.0), ab_glyph::point(0.0, 0.0)),
+            )
+            .expect("an outline for 中");
+        assert!(outline.px_bounds().width() > 0.0);
+        // A path that is not a font is passed over, not fatal.
+        assert!(load_fallback(&[Path::new("/nonexistent/font.ttc")], "zh-CN").is_none());
+    }
 
     #[test]
     fn control_editor_and_starling_share_ui_pixels_without_overwriting_each_other() {

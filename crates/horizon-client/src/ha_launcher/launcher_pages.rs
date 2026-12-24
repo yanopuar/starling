@@ -301,6 +301,8 @@ pub(super) enum Action {
     ChooseRenderScale(crate::ha_launcher::display::RenderScale),
     UiScale,
     ChooseUiScale(u32),
+    Language,
+    ChooseLanguage(&'static str),
     GameDisplay(DisplayOption),
     InputHost,
     ChooseInputHost(crate::ha_launcher::catalog::InputHost),
@@ -395,6 +397,7 @@ pub(super) enum Action {
     SetInstalledSubTab(crate::ha_launcher::catalog::InstalledSubTab),
     SetInstalledFilter(crate::ha_launcher::catalog::InstalledFilter),
     CycleInstalledSort,
+    SetAllLocal(bool),
     ExportLocal(usize),
     FmNavigateRoot(&'static str),
     FmBreadcrumb(usize),
@@ -524,7 +527,11 @@ fn toggle(
         x,
         y + (h - 20.0) * 0.5,
         if on { my3_accent() } else { my3_muted() },
-        if on { "Enabled" } else { "Off" },
+        &(if on {
+            tr("starling.launcher.common.enabled", "Enabled")
+        } else {
+            tr("starling.launcher.common.off", "Off")
+        }),
     );
     let track_x = x + w - 52.0;
     let track_y = y + (h - 26.0) * 0.5;
@@ -843,7 +850,7 @@ fn draw_my3_progress_view(
     speed_label: &str,
     eta_label: &str,
     step_index: usize,
-    steps: &[&str],
+    steps: &[String],
     fraction: f32,
     shimmer_phase: f32,
     stage_text: &str,
@@ -863,10 +870,10 @@ fn draw_my3_progress_view(
     );
 
     // Step indicator pill badge next to subtitle
-    let step_badge = format!(
-        "Step {} of {}",
-        (step_index + 1).min(steps.len()),
-        steps.len().max(1)
+    let step_badge = trf(
+        "starling.launcher.progress.step_of",
+        "Step %s of %s",
+        &[&(step_index + 1).min(steps.len()), &steps.len().max(1)],
     );
     let badge_w = (ui.measure(Face::SemiBold, 12.0, &step_badge) + 18.0).max(76.0);
     ui.rounded(
@@ -933,7 +940,11 @@ fn draw_my3_progress_view(
     let metrics_line = format!("{speed_label}  •  {eta_label}");
     let metrics_w = ui.measure(Face::Medium, 13.0, &metrics_line);
     let stage_line = if paused {
-        format!("Paused • {stage_text}")
+        trf(
+            "starling.launcher.progress.paused_stage",
+            "Paused • %s",
+            &[&stage_text],
+        )
     } else {
         stage_text.to_owned()
     };
@@ -1287,7 +1298,7 @@ impl Launcher {
                 17.0,
                 fg,
             );
-            let label = ui.fit_text(Face::Medium, 13.5, page.name(), nw - 42.0);
+            let label = ui.fit_text(Face::Medium, 13.5, &page.name(), nw - 42.0);
             ui.text(
                 Face::Medium,
                 13.5,
@@ -1321,14 +1332,21 @@ impl Launcher {
             let total_mib = f64::from(self.catalog.downloading_size_mib.max(1.0));
             let done_mib = (total_mib * f64::from(frac)).clamp(0.0, total_mib);
             let title = if self.catalog.downloading_title.is_empty() {
-                "Downloading add-on...".to_owned()
+                tr(
+                    "starling.launcher.home.downloading_addon",
+                    "Downloading add-on...",
+                )
             } else {
-                format!("Installing {}", self.catalog.downloading_title)
+                trf(
+                    "starling.launcher.home.installing",
+                    "Installing %s",
+                    &[&self.catalog.downloading_title],
+                )
             };
-            let sub_left = format!(
-                "Minecraft 26.3 • {} • Profile {}",
-                source_id.label(),
-                self.catalog.config.profile + 1
+            let sub_left = trf(
+                "starling.launcher.home.minecraft_source_profile",
+                "Minecraft 26.3 • %s • Profile %s",
+                &[&source_id.label(), &(self.catalog.config.profile + 1)],
             );
             let sub_right = format!("{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)", frac * 100.0);
             let stage = self.catalog.progress_stage();
@@ -1353,7 +1371,12 @@ impl Launcher {
                 &self.catalog.transfer.speed_label(),
                 &self.catalog.transfer.eta_label(done_mib, total_mib),
                 step_idx,
-                &["Resolve", "Download", "Verify", "Install"],
+                &[
+                    tr("starling.launcher.progress.resolve", "Resolve"),
+                    tr("starling.launcher.progress.download", "Download"),
+                    tr("starling.launcher.progress.verify", "Verify"),
+                    tr("starling.launcher.common.install", "Install"),
+                ],
                 smooth_frac,
                 self.anim.shimmer_phase,
                 &stage,
@@ -1393,17 +1416,21 @@ impl Launcher {
                     };
                 let paused = self.install_paused.load(Ordering::Relaxed);
                 self.install_transfer.observe(done_mib, paused);
-                let sub_left = format!(
-                    "Minecraft 26.3 • Profile {}",
-                    self.catalog.config.profile + 1
+                let sub_left = trf(
+                    "starling.launcher.home.minecraft_profile",
+                    "Minecraft 26.3 • Profile %s",
+                    &[&(self.catalog.config.profile + 1)],
                 );
                 let sub_right = format!(
                     "{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)",
                     overall * 100.0
                 );
                 let stage_text = match progress.stage {
-                    InstallStage::Download => "Downloading Java Edition 26.3 client.jar",
-                    other => other.label(),
+                    InstallStage::Download => tr(
+                        "starling.launcher.home.downloading_client_jar",
+                        "Downloading Java Edition 26.3 client.jar",
+                    ),
+                    other => other.label().to_owned(),
                 };
                 draw_my3_progress_view(
                     &mut ui,
@@ -1411,23 +1438,26 @@ impl Launcher {
                     content_x,
                     content_w,
                     h,
-                    "Getting your game ready",
+                    &tr(
+                        "starling.launcher.home.getting_ready",
+                        "Getting your game ready",
+                    ),
                     &sub_left,
                     &sub_right,
                     &self.install_transfer.speed_label(),
                     &self.install_transfer.eta_label(done_mib, total_mib),
                     current,
                     &[
-                        "Manifest",
-                        "Metadata",
-                        "Client JAR",
-                        "Verify",
-                        "Extract",
-                        "Ready",
+                        tr("starling.launcher.progress.manifest", "Manifest"),
+                        tr("starling.launcher.progress.metadata", "Metadata"),
+                        tr("starling.launcher.progress.client_jar", "Client JAR"),
+                        tr("starling.launcher.progress.verify", "Verify"),
+                        tr("starling.launcher.progress.extract", "Extract"),
+                        tr("starling.launcher.progress.ready", "Ready"),
                     ],
                     smooth_overall,
                     self.anim.shimmer_phase,
-                    stage_text,
+                    &stage_text,
                     paused,
                     Action::PauseInstall,
                     Action::CancelInstall,
@@ -1444,13 +1474,19 @@ impl Launcher {
                     content_x + 22.0,
                     card_y + 18.0,
                     my3_text(),
-                    if installed {
-                        "Ready to play"
+                    &(if installed {
+                        tr("starling.launcher.home.ready_to_play", "Ready to play")
                     } else if compact {
-                        "Your Java worlds"
+                        tr(
+                            "starling.launcher.home.your_java_worlds",
+                            "Your Java worlds",
+                        )
                     } else {
-                        "Your Java worlds, on Android"
-                    },
+                        tr(
+                            "starling.launcher.home.your_java_worlds_android",
+                            "Your Java worlds, on Android",
+                        )
+                    }),
                 );
                 ui.text(
                     Face::Regular,
@@ -1458,10 +1494,13 @@ impl Launcher {
                     content_x + 22.0,
                     card_y + 52.0,
                     my3_muted(),
-                    &format!(
-                        "Minecraft 26.3 • Profile {} • {}",
-                        self.catalog.config.profile + 1,
-                        self.catalog.config.renderer.label()
+                    &trf(
+                        "starling.launcher.home.minecraft_profile_renderer",
+                        "Minecraft 26.3 • Profile %s • %s",
+                        &[
+                            &(self.catalog.config.profile + 1),
+                            &self.catalog.config.renderer.label(),
+                        ],
                     ),
                 );
 
@@ -1484,24 +1523,27 @@ impl Launcher {
                         15.0,
                         [content_x + 12.0, btn_y + 4.0, play_w - 24.0, 26.0],
                         my3_text(),
-                        if installed {
-                            "Starting Starling…"
+                        &(if installed {
+                            tr("starling.launcher.home.starting", "Starting Starling…")
                         } else {
-                            "Opening setup…"
-                        },
+                            tr("starling.launcher.home.opening_setup", "Opening setup…")
+                        }),
                     );
                 } else {
                     button(
                         &mut ui,
                         &mut self.targets,
                         [content_x, btn_y, play_w, 46.0],
-                        if self.error.is_some() {
-                            "Try again"
+                        &(if self.error.is_some() {
+                            tr("starling.launcher.home.try_again", "Try again")
                         } else if installed {
-                            "Play Minecraft 26.3"
+                            tr(
+                                "starling.launcher.home.play_minecraft",
+                                "Play Minecraft 26.3",
+                            )
                         } else {
-                            "Set up Starling"
-                        },
+                            tr("starling.launcher.home.setup_starling", "Set up Starling")
+                        }),
                         Action::Play,
                         true,
                     );
@@ -1511,7 +1553,14 @@ impl Launcher {
                         &mut ui,
                         &mut self.targets,
                         [content_x + play_w + 12.0, btn_y, 134.0, 46.0],
-                        &format!("Profile {} v", self.catalog.config.profile + 1),
+                        &format!(
+                            "{} v",
+                            trf(
+                                "starling.launcher.common.profile_number",
+                                "Profile %s",
+                                &[&(self.catalog.config.profile + 1)]
+                            )
+                        ),
                         Action::Profile,
                         false,
                     );
@@ -1536,13 +1585,13 @@ impl Launcher {
                 content_x,
                 header_y,
                 my3_text(),
-                if page == Page::Mods {
-                    "Mods"
+                &(if page == Page::Mods {
+                    tr("starling.launcher.catalog.mods", "Mods")
                 } else if page == Page::Shaders {
-                    "Shader Packs"
+                    tr("starling.launcher.catalog.shader_packs", "Shader Packs")
                 } else {
-                    "Resource Packs"
-                },
+                    tr("starling.launcher.catalog.resource_packs", "Resource Packs")
+                }),
             );
             if matches!(page, Page::Shaders | Page::Mods) {
                 use crate::ha_launcher::shader_catalog::Origin;
@@ -1575,9 +1624,12 @@ impl Launcher {
             let search_btn_w = 98.0;
             let field_w = (content_w - search_btn_w - 8.0).max(120.0);
             let search_hint = if page == Page::Mods {
-                "Search mods or paste .hmod HTTPS link..."
+                tr(
+                    "starling.launcher.catalog.search_mods_hint",
+                    "Search mods or paste .hmod HTTPS link...",
+                )
             } else {
-                "Search catalog..."
+                tr("starling.launcher.catalog.search_hint", "Search catalog...")
             };
             let search_rect = ui.text_field(
                 content_x,
@@ -1586,7 +1638,7 @@ impl Launcher {
                 36.0,
                 "",
                 &self.catalog.query,
-                search_hint,
+                &search_hint,
                 self.catalog.editing == Some("search"),
             );
             self.targets.push((search_rect, Action::Field("search")));
@@ -1595,11 +1647,11 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [content_x + field_w + 8.0, search_y, search_btn_w, 36.0],
-                if page == Page::Mods && self.catalog.query.trim().starts_with("https://") {
-                    "Import .hmod"
+                &(if page == Page::Mods && self.catalog.query.trim().starts_with("https://") {
+                    tr("starling.launcher.catalog.import_hmod", "Import .hmod")
                 } else {
-                    "Search"
-                },
+                    tr("starling.launcher.common.search", "Search")
+                }),
                 Action::Search,
                 true,
             );
@@ -1614,7 +1666,7 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [content_x, sub_y, 114.0, 29.0],
-                "Open folder",
+                &tr("starling.launcher.catalog.open_folder", "Open folder"),
                 Action::OpenFolder(kind),
                 false,
             );
@@ -1622,7 +1674,7 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [content_x + 122.0, sub_y, 114.0, 29.0],
-                "Import file",
+                &tr("starling.launcher.catalog.import_file", "Import file"),
                 Action::Import(kind),
                 false,
             );
@@ -1763,7 +1815,10 @@ impl Launcher {
                     content_x + 64.0,
                     y + 45.0,
                     my3_accent(),
-                    "Horizon Built-in • Tap for versions, Modrinth info & screenshots",
+                    &tr(
+                        "starling.launcher.catalog.builtin_tap_info",
+                        "Horizon Built-in • Tap for versions, Modrinth info & screenshots",
+                    ),
                 );
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenBundledProject(id)));
@@ -1772,7 +1827,11 @@ impl Launcher {
                     &mut ui,
                     &mut self.targets,
                     btn_rect,
-                    if enabled { "Installed" } else { "Install" },
+                    &(if enabled {
+                        tr("starling.launcher.common.installed", "Installed")
+                    } else {
+                        tr("starling.launcher.common.install", "Install")
+                    }),
                     Action::ToggleBundled(id),
                     !enabled,
                 );
@@ -1829,14 +1888,18 @@ impl Launcher {
                 let text_max = (content_w - 190.0).max(80.0);
                 let title = ui.fit_text(Face::SemiBold, 15.0, &p.title, text_max);
                 let rich_summary = if crate::ha_launcher::catalog::native_unsupported(p) {
-                    "Native .hnmod temporarily unsupported on Android; built-in mods are available."
+                    tr(
+                        "starling.launcher.catalog.native_unsupported_available",
+                        "Native .hnmod temporarily unsupported on Android; built-in mods are available.",
+                    )
                 } else {
                     self.catalog
                         .enriched_summaries
                         .get(&p.id)
                         .map_or(p.summary.as_str(), String::as_str)
+                        .to_owned()
                 };
-                let summary = ui.fit_text(Face::Regular, 12.5, rich_summary, text_max);
+                let summary = ui.fit_text(Face::Regular, 12.5, &rich_summary, text_max);
                 ui.text(
                     Face::SemiBold,
                     15.0,
@@ -1854,15 +1917,16 @@ impl Launcher {
                     &summary,
                 );
                 let meta_tag = if p.downloads > 0 {
-                    format!(
-                        "{} • {} downloads • Tap for versions & screenshots",
-                        p.source.label(),
-                        format_downloads(p.downloads)
+                    trf(
+                        "starling.launcher.catalog.meta_downloads_tap",
+                        "%s • %s downloads • Tap for versions & screenshots",
+                        &[&p.source.label(), &format_downloads(p.downloads)],
                     )
                 } else {
-                    format!(
-                        "{} • Tap for versions, description & screenshots",
-                        p.source.label()
+                    trf(
+                        "starling.launcher.catalog.meta_tap",
+                        "%s • Tap for versions, description & screenshots",
+                        &[&p.source.label()],
                     )
                 };
                 let fitted_meta = ui.fit_text(Face::Medium, 11.0, &meta_tag, text_max);
@@ -1910,7 +1974,7 @@ impl Launcher {
                         &mut ui,
                         &mut self.targets,
                         btn_rect,
-                        self.catalog.install_button(p),
+                        &self.catalog.install_button(p),
                         Action::Install(i),
                         true,
                     );
@@ -1923,7 +1987,7 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [content_x, pager_y, 102.0, 32.0],
-                "Previous",
+                &tr("starling.launcher.common.previous", "Previous"),
                 Action::Previous,
                 false,
             );
@@ -1931,7 +1995,7 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [content_x + 110.0, pager_y, 102.0, 32.0],
-                "Next",
+                &tr("starling.launcher.common.next", "Next"),
                 Action::Next,
                 false,
             );
@@ -2039,7 +2103,7 @@ impl Launcher {
                 x + 22.0,
                 y + 21.0,
                 my3_text(),
-                "Set up Starling",
+                &tr("starling.launcher.home.setup_starling", "Set up Starling"),
             );
             ui.text(
                 Face::Regular,
@@ -2047,7 +2111,10 @@ impl Launcher {
                 x + 22.0,
                 y + 56.0,
                 my3_muted(),
-                "What should open after setup?",
+                &tr(
+                    "starling.launcher.home.setup_what_opens",
+                    "What should open after setup?",
+                ),
             );
             ui.text(
                 Face::Regular,
@@ -2055,18 +2122,25 @@ impl Launcher {
                 x + 22.0,
                 y + 81.0,
                 my3_muted(),
-                "Change this later in Settings > Launcher.",
+                &tr(
+                    "starling.launcher.home.setup_change_later",
+                    "Change this later in Settings > Launcher.",
+                ),
             );
             let bw = (width - 64.0) / 3.0;
             for (index, (label, action, primary)) in [
-                ("Cancel", Action::Dismiss, false),
                 (
-                    "Launcher",
+                    tr("starling.launcher.common.cancel", "Cancel"),
+                    Action::Dismiss,
+                    false,
+                ),
+                (
+                    tr("starling.launcher.home.setup_launcher", "Launcher"),
                     Action::ChooseSetupDestination(false),
                     !self.catalog.config.open_directly,
                 ),
                 (
-                    "Game",
+                    tr("starling.launcher.home.setup_game", "Game"),
                     Action::ChooseSetupDestination(true),
                     self.catalog.config.open_directly,
                 ),
@@ -2078,7 +2152,7 @@ impl Launcher {
                     &mut ui,
                     &mut self.targets,
                     [x + 22.0 + index as f32 * (bw + 10.0), y + 112.0, bw, 42.0],
-                    label,
+                    &label,
                     action,
                     primary,
                 );
@@ -2109,14 +2183,14 @@ impl Launcher {
                 x + 22.0,
                 y + 24.0,
                 my3_text(),
-                "Exit Starling?",
+                &tr("starling.launcher.home.exit_title", "Exit Starling?"),
             );
             let bw = (width - 52.0) * 0.5;
             button(
                 &mut ui,
                 &mut self.targets,
                 [x + 20.0, y + 94.0, bw, 42.0],
-                "Cancel",
+                &tr("starling.launcher.common.cancel", "Cancel"),
                 Action::Dismiss,
                 false,
             );
@@ -2124,7 +2198,7 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [x + 32.0 + bw, y + 94.0, bw, 42.0],
-                "Exit",
+                &tr("starling.launcher.home.exit", "Exit"),
                 Action::ConfirmExit,
                 true,
             );
@@ -2221,11 +2295,17 @@ impl Launcher {
             content_x,
             header_y + 2.0,
             my3_text(),
-            if self.catalog.installed_sub_tab == InstalledSubTab::Library {
-                "Content Library"
+            &(if self.catalog.installed_sub_tab == InstalledSubTab::Library {
+                tr(
+                    "starling.launcher.installed.content_library",
+                    "Content Library",
+                )
             } else {
-                "Profile File Manager"
-            },
+                tr(
+                    "starling.launcher.installed.profile_file_manager",
+                    "Profile File Manager",
+                )
+            }),
         );
 
         // Top right segmented sub-tab switcher (Library vs File Manager)
@@ -2241,7 +2321,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             lib_rect,
-            "Library",
+            &tr("starling.launcher.installed.library", "Library"),
             Action::SetInstalledSubTab(InstalledSubTab::Library),
             self.catalog.installed_sub_tab == InstalledSubTab::Library,
         );
@@ -2249,7 +2329,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             fm_rect,
-            "File Manager",
+            &tr("starling.launcher.common.file_manager", "File Manager"),
             Action::SetInstalledSubTab(InstalledSubTab::FileManager),
             self.catalog.installed_sub_tab == InstalledSubTab::FileManager,
         );
@@ -2267,7 +2347,10 @@ impl Launcher {
                 34.0,
                 "",
                 &self.catalog.installed_query,
-                "Search installed mods, packs & shaders...",
+                &tr(
+                    "starling.launcher.installed.search_hint",
+                    "Search installed mods, packs & shaders...",
+                ),
                 self.catalog.editing == Some("installed_search"),
             );
             self.targets
@@ -2278,7 +2361,7 @@ impl Launcher {
                 ui,
                 &mut self.targets,
                 sort_r,
-                self.catalog.installed_sort.label(),
+                &self.catalog.installed_sort.label(),
                 Action::CycleInstalledSort,
                 false,
             );
@@ -2293,7 +2376,7 @@ impl Launcher {
                 ui,
                 &mut self.targets,
                 imp_r,
-                "+ Import",
+                &tr("starling.launcher.installed.import_plus", "+ Import"),
                 Action::Import(import_kind),
                 true,
             );
@@ -2310,9 +2393,17 @@ impl Launcher {
                     .filter(|item| filter.matches(item.kind))
                     .count();
                 let lbl = if compact && filter == InstalledFilter::Packs {
-                    format!("Packs ({count})")
+                    trf(
+                        "starling.launcher.installed.packs_count",
+                        "Packs (%s)",
+                        &[&count],
+                    )
                 } else {
-                    format!("{} ({count})", filter.label())
+                    trf(
+                        "starling.launcher.installed.filter_count",
+                        "%s (%s)",
+                        &[&filter.label(), &count],
+                    )
                 };
                 let pr = [
                     content_x + i as f32 * (pill_w + pill_gap),
@@ -2329,6 +2420,29 @@ impl Launcher {
                     self.catalog.installed_filter == filter,
                 );
             }
+
+            // Row 3: bulk enable/disable for everything the filter and search show.
+            let row3_y = 170.0 + slide_y;
+            let bulk_w = ((content_w - pill_gap) / 2.0).max(64.0);
+            button(
+                ui,
+                &mut self.targets,
+                [content_x, row3_y, bulk_w, 30.0],
+                &tr("starling.launcher.installed.enable_all", "Enable all shown"),
+                Action::SetAllLocal(true),
+                true,
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [content_x + bulk_w + pill_gap, row3_y, bulk_w, 30.0],
+                &tr(
+                    "starling.launcher.installed.disable_all",
+                    "Disable all shown",
+                ),
+                Action::SetAllLocal(false),
+                false,
+            );
 
             // Filtered items list
             let q = self.catalog.installed_query.trim().to_lowercase();
@@ -2347,7 +2461,7 @@ impl Launcher {
                 })
                 .collect();
 
-            let top = 172.0 + slide_y;
+            let top = 208.0 + slide_y;
             let bottom = h - 42.0;
             if filtered.is_empty() {
                 self.list_view = None;
@@ -2375,17 +2489,23 @@ impl Launcher {
                     content_x + 74.0,
                     top + 18.0,
                     my3_text(),
-                    if self.catalog.local.is_empty() {
-                        "No local add-ons installed yet"
+                    &(if self.catalog.local.is_empty() {
+                        tr(
+                            "starling.launcher.installed.none_yet",
+                            "No local add-ons installed yet",
+                        )
                     } else {
-                        "No installed add-ons match your filter"
-                    },
+                        tr(
+                            "starling.launcher.installed.none_match",
+                            "No installed add-ons match your filter",
+                        )
+                    }),
                 );
                 ui.hint_line(
                     content_x + 74.0,
                     top + 42.0,
                     (content_w - 92.0).max(80.0),
-                    "Import .hmod/.jar mods, .zip resource packs, or shader packs — or browse files in File Manager.",
+                    &tr("starling.launcher.installed.empty_hint", "Import .hmod/.jar mods, .zip resource packs, or shader packs — or browse files in File Manager."),
                     my3_muted(),
                 );
                 let cta_y = top + card_h - 46.0;
@@ -2394,7 +2514,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [content_x + 20.0, cta_y, cta_w, 34.0],
-                    "Import Mod",
+                    &tr("starling.launcher.installed.import_mod", "Import Mod"),
                     Action::Import(Kind::Mods),
                     true,
                 );
@@ -2402,7 +2522,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [content_x + 28.0 + cta_w, cta_y, cta_w, 34.0],
-                    "Import Pack",
+                    &tr("starling.launcher.installed.import_pack", "Import Pack"),
                     Action::Import(Kind::Packs),
                     false,
                 );
@@ -2410,7 +2530,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [content_x + 36.0 + cta_w * 2.0, cta_y, cta_w, 34.0],
-                    "File Manager",
+                    &tr("starling.launcher.common.file_manager", "File Manager"),
                     Action::SetInstalledSubTab(InstalledSubTab::FileManager),
                     false,
                 );
@@ -2497,11 +2617,15 @@ impl Launcher {
                     } else {
                         my3_muted()
                     },
-                    item.badge,
+                    &item.badge,
                 );
 
                 // Status badge pill ("ACTIVE" vs "OFF")
-                let status_str = if item.enabled { "ACTIVE" } else { "OFF" };
+                let status_str = if item.enabled {
+                    tr("starling.launcher.common.active_upper", "ACTIVE")
+                } else {
+                    tr("starling.launcher.common.off_upper", "OFF")
+                };
                 let status_w = if item.enabled { 48.0 } else { 34.0 };
                 let text_x = content_x + 64.0;
                 let max_title_w = (content_w - 280.0 - status_w).max(60.0);
@@ -2536,7 +2660,7 @@ impl Launcher {
                     } else {
                         my3_muted()
                     },
-                    status_str,
+                    &status_str,
                 );
 
                 ui.text_clipped(
@@ -2558,7 +2682,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     export_r,
-                    "Export",
+                    &tr("starling.launcher.common.export", "Export"),
                     Action::ExportLocal(orig_idx),
                     false,
                 );
@@ -2566,7 +2690,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     delete_r,
-                    "Delete",
+                    &tr("starling.launcher.common.delete", "Delete"),
                     Action::DeleteLocal(orig_idx),
                     false,
                 );
@@ -2614,7 +2738,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             [content_x + content_w - right_cta_w, nav_y, imp_btn_w, 30.0],
-            "Import",
+            &tr("starling.launcher.files.import", "Import"),
             Action::FmImportHere,
             true,
         );
@@ -2627,7 +2751,7 @@ impl Launcher {
                 new_folder_w,
                 30.0,
             ],
-            "+ Folder",
+            &tr("starling.launcher.files.new_folder_plus", "+ Folder"),
             Action::FmOpenNewFolder,
             false,
         );
@@ -2638,7 +2762,11 @@ impl Launcher {
         ui.rounded(bc_x, nav_y, bc_w, 30.0, 10.0, my3_surface());
         ui.border(bc_x, nav_y, bc_w, 30.0, 10.0, my3_border());
         let mut cur_bx = bc_x + 6.0;
-        let root_lbl = format!("P{}", self.catalog.config.profile + 1);
+        let root_lbl = trf(
+            "starling.launcher.files.profile_root",
+            "P%s",
+            &[&(self.catalog.config.profile + 1)],
+        );
         let root_bw = (ui.measure(Face::SemiBold, 11.5, &root_lbl) + 12.0).min(bc_w - 10.0);
         let root_br = [cur_bx, nav_y + 4.0, root_bw, 22.0];
         ui.rounded(
@@ -2705,7 +2833,8 @@ impl Launcher {
         let r_gap = 4.0;
         let r_w = ((content_w - r_gap * (root_dirs.len() as f32 - 1.0)) / root_dirs.len() as f32)
             .max(38.0);
-        for (i, (rel, label)) in root_dirs.iter().enumerate() {
+        for (i, (rel, _label)) in root_dirs.iter().enumerate() {
+            let label = crate::ha_launcher::document_store::fm_root_label(rel);
             let rx = content_x + i as f32 * (r_w + r_gap);
             let active = self.catalog.fm_current_dir == *rel
                 || (!rel.is_empty()
@@ -2718,7 +2847,7 @@ impl Launcher {
                 ui,
                 &mut self.targets,
                 [rx, root_y, r_w, 26.0],
-                label,
+                &label,
                 Action::FmNavigateRoot(rel),
                 active,
             );
@@ -2733,30 +2862,69 @@ impl Launcher {
             .as_ref()
             .map_or(0, |(v, _)| v.len());
         let paste_label = if clip_count > 0 {
-            format!("Paste ({clip_count})")
+            trf(
+                "starling.launcher.files.paste_count",
+                "Paste (%s)",
+                &[&clip_count],
+            )
         } else {
-            "Paste".into()
+            tr("starling.launcher.files.paste", "Paste")
         };
         let del_label = if sel_count > 0 {
-            format!("Delete ({sel_count})")
+            trf(
+                "starling.launcher.files.delete_count",
+                "Delete (%s)",
+                &[&sel_count],
+            )
         } else {
-            "Delete".into()
+            tr("starling.launcher.common.delete", "Delete")
         };
-        let tools: [(&str, Action, bool); 8] = [
-            ("All", Action::FmSelectAll, false),
-            ("Clear", Action::FmClearSelection, false),
-            ("Copy", Action::FmCopy, sel_count > 0),
-            ("Cut", Action::FmCut, sel_count > 0),
-            (&paste_label, Action::FmPaste, clip_count > 0),
-            ("Rename", Action::FmOpenRenameSelected, sel_count == 1),
-            ("Export", Action::FmExportSelected, sel_count > 0),
-            (&del_label, Action::FmRequestDeleteSelected, sel_count > 0),
+        let tools: [(String, Action, bool); 8] = [
+            (
+                tr("starling.launcher.files.all", "All"),
+                Action::FmSelectAll,
+                false,
+            ),
+            (
+                tr("starling.launcher.files.clear", "Clear"),
+                Action::FmClearSelection,
+                false,
+            ),
+            (
+                tr("starling.launcher.files.copy", "Copy"),
+                Action::FmCopy,
+                sel_count > 0,
+            ),
+            (
+                tr("starling.launcher.files.cut", "Cut"),
+                Action::FmCut,
+                sel_count > 0,
+            ),
+            (paste_label, Action::FmPaste, clip_count > 0),
+            (
+                tr("starling.launcher.common.rename", "Rename"),
+                Action::FmOpenRenameSelected,
+                sel_count == 1,
+            ),
+            (
+                tr("starling.launcher.common.export", "Export"),
+                Action::FmExportSelected,
+                sel_count > 0,
+            ),
+            (del_label, Action::FmRequestDeleteSelected, sel_count > 0),
         ];
         let t_gap = 4.0;
         let t_w = ((content_w - t_gap * (tools.len() as f32 - 1.0)) / tools.len() as f32).max(38.0);
         for (i, (lbl, act, hi)) in tools.into_iter().enumerate() {
             let tx = content_x + i as f32 * (t_w + t_gap);
-            button(ui, &mut self.targets, [tx, tool_y, t_w, 26.0], lbl, act, hi);
+            button(
+                ui,
+                &mut self.targets,
+                [tx, tool_y, t_w, 26.0],
+                &lbl,
+                act,
+                hi,
+            );
         }
 
         // Scrollable File & Directory Rows
@@ -2780,13 +2948,16 @@ impl Launcher {
                 content_x + 54.0,
                 top + 18.0,
                 my3_text(),
-                "This folder is empty",
+                &tr(
+                    "starling.launcher.files.folder_empty",
+                    "This folder is empty",
+                ),
             );
             ui.hint_line(
                 content_x + 54.0,
                 top + 40.0,
                 (content_w - 72.0).max(80.0),
-                "Use Import to copy files from Android storage, + Folder to create a directory, or Paste from clipboard.",
+                &tr("starling.launcher.files.folder_empty_hint", "Use Import to copy files from Android storage, + Folder to create a directory, or Paste from clipboard."),
                 my3_muted(),
             );
             return;
@@ -2910,7 +3081,11 @@ impl Launcher {
                 &entry.name,
             );
             let meta_line = if entry.is_dir {
-                format!("Folder  •  {} item(s)  •  Tap to open", entry.size_bytes)
+                trf(
+                    "starling.launcher.files.folder_meta",
+                    "Folder  •  %s item(s)  •  Tap to open",
+                    &[&entry.size_bytes],
+                )
             } else {
                 format!(
                     "{}  •  {}  •  {}",
@@ -2936,7 +3111,7 @@ impl Launcher {
                 ui,
                 &mut self.targets,
                 info_r,
-                "Details",
+                &tr("starling.launcher.files.details", "Details"),
                 Action::FmOpenDetails(idx),
                 false,
             );
@@ -2944,7 +3119,7 @@ impl Launcher {
                 ui,
                 &mut self.targets,
                 ren_r,
-                "Rename",
+                &tr("starling.launcher.common.rename", "Rename"),
                 Action::FmOpenRename(idx),
                 false,
             );
@@ -2952,7 +3127,7 @@ impl Launcher {
                 ui,
                 &mut self.targets,
                 del_r,
-                "Delete",
+                &tr("starling.launcher.common.delete", "Delete"),
                 Action::FmRequestDeleteSingle(idx),
                 false,
             );
@@ -2993,9 +3168,16 @@ impl Launcher {
                 ui.border(mx, my, mw, mh, 20.0, my3_border());
                 ui.icon(Icon::Trash, mx + 20.0, my + 20.0, 22.0, my3_accent());
                 let title = if paths.len() == 1 {
-                    "Delete selected item?".to_owned()
+                    tr(
+                        "starling.launcher.files.delete_one_title",
+                        "Delete selected item?",
+                    )
                 } else {
-                    format!("Delete {} selected items?", paths.len())
+                    trf(
+                        "starling.launcher.files.delete_many_title",
+                        "Delete %s selected items?",
+                        &[&paths.len()],
+                    )
                 };
                 ui.text(
                     Face::SemiBold,
@@ -3019,7 +3201,7 @@ impl Launcher {
                     mx + 20.0,
                     my + 80.0,
                     mw - 40.0,
-                    "This permanently deletes the selected file(s) from this profile and cannot be undone.",
+                    &tr("starling.launcher.files.delete_hint", "This permanently deletes the selected file(s) from this profile and cannot be undone."),
                     my3_muted(),
                 );
                 let bw = (mw - 52.0) * 0.5;
@@ -3027,7 +3209,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [mx + 20.0, my + mh - 54.0, bw, 38.0],
-                    "Cancel",
+                    &tr("starling.launcher.common.cancel", "Cancel"),
                     Action::FmCloseModal,
                     false,
                 );
@@ -3035,7 +3217,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [mx + 32.0 + bw, my + mh - 54.0, bw, 38.0],
-                    "Confirm Delete",
+                    &tr("starling.launcher.files.confirm_delete", "Confirm Delete"),
                     Action::FmConfirmDelete,
                     true,
                 );
@@ -3056,13 +3238,20 @@ impl Launcher {
                     mx + 20.0,
                     my + 16.0,
                     my3_text(),
-                    "Rename File or Folder",
+                    &tr(
+                        "starling.launcher.files.rename_title",
+                        "Rename File or Folder",
+                    ),
                 );
                 ui.hint_line(
                     mx + 20.0,
                     my + 42.0,
                     mw - 40.0,
-                    &format!("Target: /{target_rel} (Slashes and '..' are rejected)"),
+                    &trf(
+                        "starling.launcher.files.rename_target",
+                        "Target: /%s (Slashes and '..' are rejected)",
+                        &[&target_rel],
+                    ),
                     my3_muted(),
                 );
                 let field_r = ui.text_field(
@@ -3070,9 +3259,12 @@ impl Launcher {
                     my + 68.0,
                     mw - 40.0,
                     48.0,
-                    "NEW NAME",
+                    &tr("starling.launcher.files.new_name_label", "NEW NAME"),
                     &self.catalog.fm_input_text,
-                    "Enter new filename",
+                    &tr(
+                        "starling.launcher.files.new_name_hint",
+                        "Enter new filename",
+                    ),
                     self.catalog.editing == Some("fm_rename"),
                 );
                 self.targets.push((field_r, Action::Field("fm_rename")));
@@ -3081,7 +3273,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [mx + 20.0, my + mh - 52.0, bw, 38.0],
-                    "Cancel",
+                    &tr("starling.launcher.common.cancel", "Cancel"),
                     Action::FmCloseModal,
                     false,
                 );
@@ -3089,7 +3281,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [mx + 32.0 + bw, my + mh - 52.0, bw, 38.0],
-                    "Save Name",
+                    &tr("starling.launcher.files.save_name", "Save Name"),
                     Action::FmSubmitRename,
                     true,
                 );
@@ -3110,7 +3302,10 @@ impl Launcher {
                     mx + 20.0,
                     my + 16.0,
                     my3_text(),
-                    "Create New Folder",
+                    &tr(
+                        "starling.launcher.files.create_folder_title",
+                        "Create New Folder",
+                    ),
                 );
                 let loc = if self.catalog.fm_current_dir.is_empty() {
                     "/".to_owned()
@@ -3121,7 +3316,7 @@ impl Launcher {
                     mx + 20.0,
                     my + 42.0,
                     mw - 40.0,
-                    &format!("Location: {loc}"),
+                    &trf("starling.launcher.files.location", "Location: %s", &[&loc]),
                     my3_muted(),
                 );
                 let field_r = ui.text_field(
@@ -3129,9 +3324,12 @@ impl Launcher {
                     my + 68.0,
                     mw - 40.0,
                     48.0,
-                    "FOLDER NAME",
+                    &tr("starling.launcher.files.folder_name_label", "FOLDER NAME"),
                     &self.catalog.fm_input_text,
-                    "Enter folder name",
+                    &tr(
+                        "starling.launcher.files.folder_name_hint",
+                        "Enter folder name",
+                    ),
                     self.catalog.editing == Some("fm_new_folder"),
                 );
                 self.targets.push((field_r, Action::Field("fm_new_folder")));
@@ -3140,7 +3338,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [mx + 20.0, my + mh - 52.0, bw, 38.0],
-                    "Cancel",
+                    &tr("starling.launcher.common.cancel", "Cancel"),
                     Action::FmCloseModal,
                     false,
                 );
@@ -3148,7 +3346,7 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [mx + 32.0 + bw, my + mh - 52.0, bw, 38.0],
-                    "Create Folder",
+                    &tr("starling.launcher.files.create_folder", "Create Folder"),
                     Action::FmSubmitNewFolder,
                     true,
                 );
@@ -3179,13 +3377,16 @@ impl Launcher {
                     Action::FmCloseModal,
                 );
 
-                let meta_summary = format!(
-                    "Path: /{}  •  Kind: {}  •  Size: {} ({} bytes)  •  Modified: {}",
-                    details.rel_path,
-                    details.kind_label,
-                    crate::ha_launcher::catalog::format_file_size(details.size_bytes),
-                    details.size_bytes,
-                    details.modified_label
+                let meta_summary = trf(
+                    "starling.launcher.files.details_meta",
+                    "Path: /%s  •  Kind: %s  •  Size: %s (%s bytes)  •  Modified: %s",
+                    &[
+                        &details.rel_path,
+                        &details.kind_label,
+                        &crate::ha_launcher::catalog::format_file_size(details.size_bytes),
+                        &details.size_bytes,
+                        &details.modified_label,
+                    ],
                 );
                 ui.hint_line(mx + 20.0, my + 40.0, mw - 40.0, &meta_summary, my3_accent());
                 ui.rounded(mx + 18.0, my + 62.0, mw - 36.0, 1.0, 0.0, my3_border());
@@ -3216,7 +3417,7 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         [mx + 18.0, btn_y, bw, 34.0],
-                        "Rename",
+                        &tr("starling.launcher.common.rename", "Rename"),
                         Action::FmOpenRename(entry_idx),
                         false,
                     );
@@ -3224,7 +3425,7 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         [mx + 24.0 + bw, btn_y, bw, 34.0],
-                        "Export",
+                        &tr("starling.launcher.common.export", "Export"),
                         Action::FmExportSingle(entry_idx),
                         false,
                     );
@@ -3232,7 +3433,7 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         [mx + 30.0 + bw * 2.0, btn_y, bw, 34.0],
-                        "Delete",
+                        &tr("starling.launcher.common.delete", "Delete"),
                         Action::FmRequestDeleteSingle(entry_idx),
                         false,
                     );
@@ -3240,7 +3441,7 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         [mx + 36.0 + bw * 3.0, btn_y, bw, 34.0],
-                        "Done",
+                        &tr("starling.launcher.common.done", "Done"),
                         Action::FmCloseModal,
                         true,
                     );
@@ -3249,7 +3450,7 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         [mx + mw - 128.0, btn_y, 110.0, 34.0],
-                        "Close",
+                        &tr("starling.launcher.common.close", "Close"),
                         Action::FmCloseModal,
                         true,
                     );
@@ -3264,22 +3465,36 @@ impl Launcher {
         // The install label asks the catalog about the project the modal is showing, so work it out
         // before the modal is borrowed mutably for drawing.
         let Some(install_label) = self.catalog.project_modal.as_ref().map(|modal| {
-            let version = modal
-                .versions
-                .get(modal.selected_version)
-                .map_or_else(|| "Latest".to_owned(), |v| v.number.clone());
+            let version = modal.versions.get(modal.selected_version).map_or_else(
+                || tr("starling.launcher.common.latest", "Latest"),
+                |v| v.number.clone(),
+            );
             if let Some(bundled) = modal.bundled_id {
                 if self.catalog.bundled_enabled.contains(bundled) {
-                    "Installed (Tap to Disable)".to_owned()
+                    tr(
+                        "starling.launcher.project.installed_tap_disable",
+                        "Installed (Tap to Disable)",
+                    )
                 } else {
-                    format!("Enable Built-in ({version})")
+                    trf(
+                        "starling.launcher.project.enable_builtin",
+                        "Enable Built-in (%s)",
+                        &[&version],
+                    )
                 }
             } else if crate::ha_launcher::catalog::native_unsupported(&modal.project) {
-                "Native .hnmod temporarily unsupported on Android".to_owned()
+                tr(
+                    "starling.launcher.project.native_unsupported",
+                    "Native .hnmod temporarily unsupported on Android",
+                )
             } else if let Some(state) = self.catalog.download_label(&modal.project) {
                 state
             } else {
-                format!("Download {} ({version})", modal.project.kind.label())
+                trf(
+                    "starling.launcher.project.download_kind",
+                    "Download %s (%s)",
+                    &[&modal.project.kind.label(), &version],
+                )
             }
         }) else {
             return;
@@ -3357,15 +3572,26 @@ impl Launcher {
             &fitted_title,
         );
 
-        let mut meta_parts = vec![format!("by {}", modal.author)];
+        let mut meta_parts = vec![trf(
+            "starling.launcher.project.by_author",
+            "by %s",
+            &[&modal.author],
+        )];
         if modal.downloads > 0 {
-            meta_parts.push(format!("{} downloads", format_downloads(modal.downloads)));
+            meta_parts.push(trf(
+                "starling.launcher.project.downloads_count",
+                "%s downloads",
+                &[&format_downloads(modal.downloads)],
+            ));
         }
         if !modal.license.is_empty() {
             meta_parts.push(modal.license.clone());
         }
         if modal.loading {
-            meta_parts.push("Syncing Modrinth details...".into());
+            meta_parts.push(tr(
+                "starling.launcher.project.syncing_modrinth",
+                "Syncing Modrinth details...",
+            ));
         }
         let meta_line = meta_parts.join("  •  ");
         let fitted_meta = ui.fit_text(Face::Regular, 12.5, &meta_line, title_max);
@@ -3417,7 +3643,7 @@ impl Launcher {
                 inner_x,
                 cy,
                 my3_accent(),
-                "About Project",
+                &tr("starling.launcher.project.about", "About Project"),
             );
         }
         cy += 22.0;
@@ -3438,7 +3664,7 @@ impl Launcher {
                     inner_x,
                     cy,
                     my3_accent(),
-                    "Screenshots",
+                    &tr("starling.launcher.project.screenshots", "Screenshots"),
                 );
             }
             cy += 22.0;
@@ -3484,7 +3710,10 @@ impl Launcher {
                 inner_x,
                 cy,
                 my3_accent(),
-                "Available Versions",
+                &tr(
+                    "starling.launcher.project.available_versions",
+                    "Available Versions",
+                ),
             );
         }
         cy += 24.0;
@@ -3553,7 +3782,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             [mx + 18.0, my + mh - 48.0, 108.0, 38.0],
-            "Close",
+            &tr("starling.launcher.common.close", "Close"),
             Action::CloseProjectModal,
             false,
         );
@@ -3607,7 +3836,10 @@ impl Launcher {
             mx + 64.0,
             my + 13.0,
             my3_text(),
-            "Diagnostics & Runtime Health Summary",
+            &tr(
+                "starling.launcher.diagnostics.summary_title",
+                "Diagnostics & Runtime Health Summary",
+            ),
         );
         ui.text(
             Face::Regular,
@@ -3615,7 +3847,10 @@ impl Launcher {
             mx + 64.0,
             my + 33.0,
             my3_muted(),
-            "Live renderer pipeline, profile state, error log & telemetry status",
+            &tr(
+                "starling.launcher.diagnostics.summary_subtitle",
+                "Live renderer pipeline, profile state, error log & telemetry status",
+            ),
         );
 
         ui.rounded(mx + 16.0, my + 58.0, mw - 32.0, 1.0, 0.0, my3_border());
@@ -3628,53 +3863,91 @@ impl Launcher {
         let card1_y = my + 68.0;
         let card2_y = card1_y + 52.0;
 
-        let gpu_txt = format!(
-            "{}  •  {}% Scale  •  {}",
-            c.renderer.label(),
-            c.game_render_scale(&self.home).percent(),
-            c.device.display_label()
+        let gpu_txt = trf(
+            "starling.launcher.diagnostics.gpu_line",
+            "%s  •  %s%% Scale  •  %s",
+            &[
+                &c.renderer.label(),
+                &c.game_render_scale(&self.home).percent(),
+                &c.device.display_label(),
+            ],
         );
-        let prof_txt = format!(
-            "Profile {}  •  UI {}  •  {}",
-            c.profile + 1,
-            c.ui_scale_label(),
-            c.input_host.label()
+        let prof_txt = trf(
+            "starling.launcher.diagnostics.profile_line",
+            "Profile %s  •  UI %s  •  %s",
+            &[&(c.profile + 1), &c.ui_scale_label(), &c.input_host.label()],
         );
-        let anim_txt = format!(
-            "Launcher Anim: {}  •  Game Anim: {}",
-            if c.disable_launcher_animations {
-                "OFF"
-            } else {
-                "ON"
-            },
-            if c.disable_game_animations {
-                "OFF"
-            } else {
-                "ON"
-            }
+        let anim_txt = trf(
+            "starling.launcher.diagnostics.anim_line",
+            "Launcher Anim: %s  •  Game Anim: %s",
+            &[
+                &(if c.disable_launcher_animations {
+                    tr("starling.launcher.common.off_upper", "OFF")
+                } else {
+                    tr("starling.launcher.common.on_upper", "ON")
+                }),
+                &(if c.disable_game_animations {
+                    tr("starling.launcher.common.off_upper", "OFF")
+                } else {
+                    tr("starling.launcher.common.on_upper", "ON")
+                }),
+            ],
         );
-        let perf_txt = format!(
-            "SuperPerf: {}  •  FastUpload: {}  •  ADPF: {}",
-            if c.super_perf_mode { "ON" } else { "OFF" },
-            if c.fast_chunk_upload { "ON" } else { "OFF" },
-            if c.device.performance_hints {
-                "ON"
-            } else {
-                "OFF"
-            }
+        let perf_txt = trf(
+            "starling.launcher.diagnostics.perf_line",
+            "SuperPerf: %s  •  FastUpload: %s  •  ADPF: %s",
+            &[
+                &(if c.super_perf_mode {
+                    tr("starling.launcher.common.on_upper", "ON")
+                } else {
+                    tr("starling.launcher.common.off_upper", "OFF")
+                }),
+                &(if c.fast_chunk_upload {
+                    tr("starling.launcher.common.on_upper", "ON")
+                } else {
+                    tr("starling.launcher.common.off_upper", "OFF")
+                }),
+                &(if c.device.performance_hints {
+                    tr("starling.launcher.common.on_upper", "ON")
+                } else {
+                    tr("starling.launcher.common.off_upper", "OFF")
+                }),
+            ],
         );
 
         for (r_idx, (title, val, x_off, y_pos)) in [
-            ("GRAPHICS & DISPLAY PIPELINE", gpu_txt.as_str(), gx, card1_y),
             (
-                "ACTIVE PROFILE & INPUT HOST",
+                tr(
+                    "starling.launcher.diagnostics.card_graphics",
+                    "GRAPHICS & DISPLAY PIPELINE",
+                ),
+                gpu_txt.as_str(),
+                gx,
+                card1_y,
+            ),
+            (
+                tr(
+                    "starling.launcher.diagnostics.card_profile",
+                    "ACTIVE PROFILE & INPUT HOST",
+                ),
                 prof_txt.as_str(),
                 gx + half_w + 10.0,
                 card1_y,
             ),
-            ("ANIMATION & MOTION STATE", anim_txt.as_str(), gx, card2_y),
             (
-                "PERFORMANCE & UPLOAD BOOST",
+                tr(
+                    "starling.launcher.diagnostics.card_animation",
+                    "ANIMATION & MOTION STATE",
+                ),
+                anim_txt.as_str(),
+                gx,
+                card2_y,
+            ),
+            (
+                tr(
+                    "starling.launcher.diagnostics.card_performance",
+                    "PERFORMANCE & UPLOAD BOOST",
+                ),
                 perf_txt.as_str(),
                 gx + half_w + 10.0,
                 card2_y,
@@ -3692,7 +3965,7 @@ impl Launcher {
                 x_off + 10.0,
                 y_pos + 6.0,
                 my3_accent(),
-                title,
+                &title,
             );
             let fit_v = ui.fit_text(Face::Medium, 11.2, val, half_w - 20.0);
             ui.text(
@@ -3716,7 +3989,10 @@ impl Launcher {
             .ok()
             .map(|e| crate::ha_launcher::diagnostics::redact(&e))
             .unwrap_or_else(|| {
-                "None — last session exited cleanly with zero unhandled errors.".into()
+                tr(
+                    "starling.launcher.diagnostics.no_errors",
+                    "None — last session exited cleanly with zero unhandled errors.",
+                )
             });
 
         ui.text(
@@ -3725,7 +4001,10 @@ impl Launcher {
             gx + 12.0,
             log_y + 6.0,
             my3_accent(),
-            "DIAGNOSTICS SUMMARY & LAST HANDLED ERROR",
+            &tr(
+                "starling.launcher.diagnostics.card_summary",
+                "DIAGNOSTICS SUMMARY & LAST HANDLED ERROR",
+            ),
         );
         let fit_sum = ui.fit_text(Face::Regular, 11.0, &summary_str, gw - 24.0);
         ui.text(
@@ -3739,7 +4018,11 @@ impl Launcher {
         let fit_err = ui.fit_text(
             Face::Mono,
             10.2,
-            &format!("Last Error: {err_str}"),
+            &trf(
+                "starling.launcher.diagnostics.last_error",
+                "Last Error: %s",
+                &[&err_str],
+            ),
             gw - 24.0,
         );
         ui.text(
@@ -3758,7 +4041,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             [gx, btn_y, bw3, 36.0],
-            "Close",
+            &tr("starling.launcher.common.close", "Close"),
             Action::CloseDiagnosticsSummary,
             false,
         );
@@ -3766,7 +4049,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             [gx + bw3 + 8.0, btn_y, bw3, 36.0],
-            "Open Reports",
+            &tr("starling.launcher.diagnostics.open_reports", "Open Reports"),
             Action::OpenReportsFolder,
             false,
         );
@@ -3774,7 +4057,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             [gx + (bw3 + 8.0) * 2.0, btn_y, bw3, 36.0],
-            "Export ZIP",
+            &tr("starling.launcher.common.export_zip", "Export ZIP"),
             Action::ExportDiagnostics,
             true,
         );
@@ -3801,44 +4084,65 @@ impl Launcher {
                 content_x,
                 62.0 + slide_y,
                 my3_text(),
-                "Settings",
+                &tr("starling.launcher.settings.title", "Settings"),
             );
 
-            let cards: [(Icon, &str, &str, Action); 6] = [
+            let cards: [(Icon, String, String, Action); 6] = [
                 (
                     Icon::Monitor,
-                    "Video Settings",
-                    "Rendering, resolution and performance",
+                    tr("starling.launcher.settings.video", "Video Settings"),
+                    tr(
+                        "starling.launcher.settings.video_sub",
+                        "Rendering, resolution and performance",
+                    ),
                     Action::SettingsCat(SettingsCategory::Video),
                 ),
                 (
                     Icon::Gear,
-                    "Launcher Settings",
-                    "Theme customization, profiles, DPI scale & preferences",
+                    tr("starling.launcher.settings.launcher", "Launcher Settings"),
+                    tr(
+                        "starling.launcher.settings.launcher_sub",
+                        "Theme customization, profiles, DPI scale & preferences",
+                    ),
                     Action::SettingsCat(SettingsCategory::Launcher),
                 ),
                 (
                     Icon::Gamepad,
-                    "Controls",
-                    "HUD touch layout, buttons, sensitivity and profiles",
+                    tr("starling.launcher.settings.controls", "Controls"),
+                    tr(
+                        "starling.launcher.settings.controls_sub",
+                        "HUD touch layout, buttons, sensitivity and profiles",
+                    ),
                     Action::SettingsCat(SettingsCategory::Controls),
                 ),
                 (
                     Icon::Flask,
-                    "Experimental Stuff",
-                    "Unstable features. We put the weird shit here.",
+                    tr(
+                        "starling.launcher.settings.experimental",
+                        "Experimental Stuff",
+                    ),
+                    tr(
+                        "starling.launcher.settings.experimental_sub",
+                        "Unstable features. We put the weird shit here.",
+                    ),
                     Action::SettingsCat(SettingsCategory::Experimental),
                 ),
                 (
                     Icon::Terminal,
-                    "Diagnostics",
-                    "Logs, device info and troubleshooting",
+                    tr("starling.launcher.settings.diagnostics", "Diagnostics"),
+                    tr(
+                        "starling.launcher.settings.diagnostics_sub",
+                        "Logs, device info and troubleshooting",
+                    ),
                     Action::SettingsCat(SettingsCategory::Diagnostics),
                 ),
                 (
                     Icon::MicrosoftGrid,
-                    "Account",
-                    "Microsoft and Xbox sign-in",
+                    tr("starling.launcher.settings.account", "Account"),
+                    tr(
+                        "starling.launcher.settings.account_sub",
+                        "Microsoft and Xbox sign-in",
+                    ),
                     Action::Account,
                 ),
             ];
@@ -3884,8 +4188,8 @@ impl Launcher {
 
                 let text_x = cx + 68.0;
                 let text_max = (card_w - 82.0).max(60.0);
-                let fitted_title = ui.fit_text(Face::SemiBold, 15.5, title, text_max);
-                let fitted_sub = ui.fit_text(Face::Regular, 12.5, subtitle, text_max);
+                let fitted_title = ui.fit_text(Face::SemiBold, 15.5, &title, text_max);
+                let fitted_sub = ui.fit_text(Face::Regular, 12.5, &subtitle, text_max);
                 let text_block_y = cy + (card_h - 40.0) * 0.5;
                 ui.text(
                     Face::SemiBold,
@@ -3921,14 +4225,14 @@ impl Launcher {
             ui,
             &mut self.targets,
             [content_x, header_y, 88.0, 32.0],
-            "← Back",
+            &tr("starling.launcher.common.back", "← Back"),
             Action::SettingsCat(back_cat),
             false,
         );
         let fitted_cat = ui.fit_text(
             Face::SemiBold,
             18.5,
-            cat.title(),
+            &cat.title(),
             (content_w - 104.0).max(80.0),
         );
         ui.text(
@@ -3965,42 +4269,98 @@ impl Launcher {
                     format!("{res_pct}%")
                 };
                 let hz_str = format!("{} v", c.device.display_label());
-                let rd_str = format!("{} chunks", opts.render_distance);
+                let rd_str = trf(
+                    "starling.launcher.settings.video.chunks",
+                    "%s chunks",
+                    &[&opts.render_distance],
+                );
                 let rd_frac = ((opts.render_distance - 2) as f32 / 30.0).clamp(0.0, 1.0);
-                let sd_str = format!("{} chunks", opts.simulation_distance);
+                let sd_str = trf(
+                    "starling.launcher.settings.video.chunks",
+                    "%s chunks",
+                    &[&opts.simulation_distance],
+                );
                 let sd_frac = ((opts.simulation_distance - 5) as f32 / 27.0).clamp(0.0, 1.0);
                 let fov_str = format!("{:.0}°", opts.fov);
                 let fov_frac = ((opts.fov - 30.0) / 80.0).clamp(0.0, 1.0);
-                let preset_str = format!("{} ›", capitalize(&opts.graphics_preset));
+                let preset_str = format!(
+                    "{} ›",
+                    match opts.graphics_preset.as_str() {
+                        "fast" => tr("starling.launcher.settings.video.graphics_fast", "Fast"),
+                        "fancy" => tr("starling.launcher.settings.video.graphics_fancy", "Fancy"),
+                        "fabulous" => tr(
+                            "starling.launcher.settings.video.graphics_fabulous",
+                            "Fabulous"
+                        ),
+                        other => capitalize(other),
+                    }
+                );
                 let fps_str = if opts.max_fps >= 260 {
-                    "Unlimited ›".to_owned()
+                    format!(
+                        "{} ›",
+                        tr("starling.launcher.settings.video.unlimited", "Unlimited")
+                    )
                 } else {
-                    format!("{} FPS ›", opts.max_fps)
+                    format!(
+                        "{} ›",
+                        trf(
+                            "starling.launcher.settings.video.fps",
+                            "%s FPS",
+                            &[&opts.max_fps]
+                        )
+                    )
                 };
-                let clouds_str = match opts.clouds.as_str() {
-                    "false" => "Off ›",
-                    "fast" => "Fast ›",
-                    _ => "Fancy ›",
-                };
+                let clouds_str = format!(
+                    "{} ›",
+                    match opts.clouds.as_str() {
+                        "false" => tr("starling.launcher.common.off", "Off"),
+                        "fast" => tr("starling.launcher.settings.video.graphics_fast", "Fast"),
+                        _ => tr("starling.launcher.settings.video.graphics_fancy", "Fancy"),
+                    }
+                );
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let mut rows = vec![
+                let renderer_label = c.renderer.label();
+                let minecraft_video_badge = tr(
+                    "starling.launcher.settings.video.minecraft_badge",
+                    "Minecraft Video",
+                );
+                let scale_label = tr("starling.launcher.settings.video.scale_label", "SCALE %");
+                let mut rows: Vec<(String, String, SettingControl<'_>)> = vec![
                     (
-                        "DISPLAY, RESOLUTION & RENDERER PIPELINE",
-                        "Hardware GPU backend, 3D resolution scale, refresh rate & display geometry",
-                        SettingControl::SectionHeader(c.renderer.label(), Icon::Monitor),
+                        tr(
+                            "starling.launcher.settings.video.section_display",
+                            "DISPLAY, RESOLUTION & RENDERER PIPELINE",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.section_display_sub",
+                            "Hardware GPU backend, 3D resolution scale, refresh rate & display geometry",
+                        ),
+                        SettingControl::SectionHeader(&renderer_label, Icon::Monitor),
                     ),
                     (
-                        "Rendering backend (Vulkan / GLES)",
-                        "Hardware GPU driver pipeline used when launching Minecraft",
+                        tr(
+                            "starling.launcher.settings.video.renderer",
+                            "Rendering backend (Vulkan / GLES)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.renderer_sub",
+                            "Hardware GPU driver pipeline used when launching Minecraft",
+                        ),
                         SettingControl::Button(&renderer_str, Action::Renderer, true),
                     ),
                     (
-                        "Client resolution scale",
-                        "3D framebuffer resolution percentage (also adjustable live in-game via Floating Menu)",
+                        tr(
+                            "starling.launcher.settings.video.resolution_scale",
+                            "Client resolution scale",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.resolution_scale_sub",
+                            "3D framebuffer resolution percentage (also adjustable live in-game via Floating Menu)",
+                        ),
                         if self.catalog.editing == Some("render_scale") {
                             SettingControl::TextField {
-                                label: "SCALE %",
+                                label: &scale_label,
                                 value: &self.catalog.render_scale_text,
                                 hint: "25 - 200%",
                                 active: true,
@@ -4016,23 +4376,47 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Display refresh rate",
-                        "Preferred Android screen refresh rate (60Hz / 90Hz / 120Hz)",
+                        tr(
+                            "starling.launcher.settings.video.refresh_rate",
+                            "Display refresh rate",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.refresh_rate_sub",
+                            "Preferred Android screen refresh rate (60Hz / 90Hz / 120Hz)",
+                        ),
                         SettingControl::Button(&hz_str, Action::DisplayHz, false),
                     ),
                     (
-                        "Immersive fullscreen",
-                        "Hide Android system navigation bars during launcher and gameplay",
+                        tr(
+                            "starling.launcher.settings.video.immersive",
+                            "Immersive fullscreen",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.immersive_sub",
+                            "Hide Android system navigation bars during launcher and gameplay",
+                        ),
                         SettingControl::Toggle(c.screen.immersive, Action::Immersive),
                     ),
                     (
-                        "IN-GAME GRAPHICS, DISTANCES & MOTION",
-                        "Chunk visibility, simulation radius, FOV, framerate & animation controls",
-                        SettingControl::SectionHeader("Minecraft Video", Icon::Shaders),
+                        tr(
+                            "starling.launcher.settings.video.section_game",
+                            "IN-GAME GRAPHICS, DISTANCES & MOTION",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.section_game_sub",
+                            "Chunk visibility, simulation radius, FOV, framerate & animation controls",
+                        ),
+                        SettingControl::SectionHeader(&minecraft_video_badge, Icon::Shaders),
                     ),
                     (
-                        "Render Distance",
-                        "Visible chunk radius (6–8 chunks recommended on Mali-G52 with shaders)",
+                        tr(
+                            "starling.launcher.settings.video.render_distance",
+                            "Render Distance",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.render_distance_sub",
+                            "Visible chunk radius (6–8 chunks recommended on Mali-G52 with shaders)",
+                        ),
                         SettingControl::Slider {
                             value_label: &rd_str,
                             fraction: rd_frac,
@@ -4041,8 +4425,14 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Simulation Distance",
-                        "Active entity and block-tick radius around the player",
+                        tr(
+                            "starling.launcher.settings.video.simulation_distance",
+                            "Simulation Distance",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.simulation_distance_sub",
+                            "Active entity and block-tick radius around the player",
+                        ),
                         SettingControl::Slider {
                             value_label: &sd_str,
                             fraction: sd_frac,
@@ -4051,8 +4441,14 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Field of View (FOV)",
-                        "Horizontal camera view angle in degrees",
+                        tr(
+                            "starling.launcher.settings.video.fov",
+                            "Field of View (FOV)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.fov_sub",
+                            "Horizontal camera view angle in degrees",
+                        ),
                         SettingControl::Slider {
                             value_label: &fov_str,
                             fraction: fov_frac,
@@ -4061,33 +4457,69 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Graphics Quality Preset",
-                        "Cycle between Fast, Fancy and Fabulous rendering modes",
+                        tr(
+                            "starling.launcher.settings.video.graphics_preset",
+                            "Graphics Quality Preset",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.graphics_preset_sub",
+                            "Cycle between Fast, Fancy and Fabulous rendering modes",
+                        ),
                         SettingControl::Button(&preset_str, Action::CycleGraphicsPreset, false),
                     ),
                     (
-                        "Max Framerate Ceiling",
-                        "Cap gameplay FPS to save power or unlock for high-refresh displays",
+                        tr(
+                            "starling.launcher.settings.video.max_framerate",
+                            "Max Framerate Ceiling",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.max_framerate_sub",
+                            "Cap gameplay FPS to save power or unlock for high-refresh displays",
+                        ),
                         SettingControl::Button(&fps_str, Action::CycleMaxFps, false),
                     ),
                     (
-                        "Vertical Sync & Cloud Rendering",
-                        "Tap switch to toggle VSync, or cycle Clouds in in-game video options",
+                        tr(
+                            "starling.launcher.settings.video.vsync_clouds",
+                            "Vertical Sync & Cloud Rendering",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.vsync_clouds_sub",
+                            "Tap switch to toggle VSync, or cycle Clouds in in-game video options",
+                        ),
                         SettingControl::Toggle(opts.vsync, Action::ToggleVsync),
                     ),
                     (
-                        "Menu Background Blur",
-                        "Cached zero-lag backdrop blur when opening inventory or pause menus",
+                        tr(
+                            "starling.launcher.settings.video.menu_blur",
+                            "Menu Background Blur",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.menu_blur_sub",
+                            "Cached zero-lag backdrop blur when opening inventory or pause menus",
+                        ),
                         SettingControl::Toggle(opts.menu_blur > 0, Action::ToggleMenuBlur),
                     ),
                     (
-                        "Disable In-Game Animations",
-                        "Turn off animated block textures, chunk fade, hand bobbing & UI transitions completely",
+                        tr(
+                            "starling.launcher.settings.video.disable_game_animations",
+                            "Disable In-Game Animations",
+                        ),
+                        tr(
+                            "starling.launcher.settings.video.disable_game_animations_sub",
+                            "Turn off animated block textures, chunk fade, hand bobbing & UI transitions completely",
+                        ),
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
                     ),
                 ];
                 let values = display_settings::values(&opts);
-                rows.splice(5..5, display_settings::rows(&opts, &values));
+                let display_header = display_settings::display_header();
+                rows.splice(
+                    5..5,
+                    display_settings::rows(&opts, &values, &display_header)
+                        .into_iter()
+                        .map(|(title, sub, ctrl)| (title.to_owned(), sub.to_owned(), ctrl)),
+                );
                 let max_scroll =
                     (rows.len() as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
@@ -4113,8 +4545,8 @@ impl Launcher {
                         y,
                         content_w,
                         card_h,
-                        title,
-                        sub,
+                        &title,
+                        &sub,
                         ctrl,
                     );
                 }
@@ -4122,16 +4554,16 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 13;
+                let count = 14;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 11.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 12.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 11.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 12.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
@@ -4140,34 +4572,93 @@ impl Launcher {
 
                 let theme_str = format!("{} ›", c.theme.preset.label());
                 let ui_scale_str = format!("{} v", c.ui_scale_label());
-                let profile_str = format!("Profile {} v", c.profile + 1);
+                let profile_str = format!(
+                    "{} v",
+                    trf(
+                        "starling.launcher.common.profile_number",
+                        "Profile %s",
+                        &[&(c.profile + 1)]
+                    )
+                );
                 let input_str = format!("{} v", c.input_host.label());
                 let worker_str = if c.worker_limit == 0 {
-                    "Auto (Big.LITTLE Safe) v".to_owned()
+                    format!(
+                        "{} v",
+                        tr(
+                            "starling.launcher.settings.launcher.worker_auto",
+                            "Auto (Big.LITTLE Safe)"
+                        )
+                    )
                 } else {
-                    format!("{} threads v", c.worker_limit)
+                    format!(
+                        "{} v",
+                        trf(
+                            "starling.launcher.settings.launcher.worker_threads",
+                            "%s threads",
+                            &[&c.worker_limit]
+                        )
+                    )
                 };
                 let cache_str = if c.cache_budget_mib == 0 {
-                    "Default (80 MiB) v".to_owned()
+                    format!(
+                        "{} v",
+                        tr(
+                            "starling.launcher.settings.launcher.cache_default",
+                            "Default (80 MiB)"
+                        )
+                    )
                 } else {
-                    format!("{} MiB v", c.cache_budget_mib)
+                    format!(
+                        "{} v",
+                        trf(
+                            "starling.launcher.settings.launcher.cache_mib",
+                            "%s MiB",
+                            &[&c.cache_budget_mib]
+                        )
+                    )
                 };
                 let server_str = if c.server.is_empty() {
-                    "Singleplayer / Tap to set".to_owned()
+                    tr(
+                        "starling.launcher.settings.launcher.singleplayer_tap",
+                        "Singleplayer / Tap to set",
+                    )
                 } else {
                     c.server.clone()
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 13] = [
+                let language_code = language_code();
+                let language_name = LANGUAGES
+                    .iter()
+                    .find(|(code, _)| *code == language_code)
+                    .map_or(language_code.as_str(), |(_, name)| *name);
+                let language_str = format!("{language_name} v");
+                let server_ip_label = tr(
+                    "starling.launcher.settings.launcher.server_ip_label",
+                    "SERVER IP",
+                );
+                let open_files_label = tr(
+                    "starling.launcher.settings.launcher.open_files",
+                    "Open Files",
+                );
+                let rows: [(String, String, SettingControl<'_>); 14] = [
                     (
-                        "APPEARANCE, DPI SCALING & MOTION",
-                        "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
+                        tr(
+                            "starling.launcher.settings.launcher.section_appearance",
+                            "APPEARANCE, DPI SCALING & MOTION",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.section_appearance_sub",
+                            "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
+                        ),
                         SettingControl::SectionHeader(c.theme.preset.label(), Icon::Settings),
                     ),
                     (
-                        "Theme",
-                        "Preset themes, custom solid/accent colors, multi-stop gradients & light/dark mode",
+                        tr("starling.launcher.settings.launcher.theme", "Theme"),
+                        tr(
+                            "starling.launcher.settings.launcher.theme_sub",
+                            "Preset themes, custom solid/accent colors, multi-stop gradients & light/dark mode",
+                        ),
                         SettingControl::Button(
                             &theme_str,
                             Action::SettingsCat(SettingsCategory::Theme),
@@ -4175,58 +4666,126 @@ impl Launcher {
                         ),
                     ),
                     (
-                        "Launcher UI scale (Phone DPI)",
-                        "Adapts launcher cards, text and buttons to your screen DPI",
+                        tr(
+                            "starling.launcher.settings.launcher.ui_scale",
+                            "Launcher UI scale (Phone DPI)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.ui_scale_sub",
+                            "Adapts launcher cards, text and buttons to your screen DPI",
+                        ),
                         SettingControl::Button(&ui_scale_str, Action::UiScale, false),
                     ),
                     (
-                        "Disable Launcher Animations",
-                        "Turn off page transitions, nav rail slides, shimmer & modal animations in launcher",
+                        tr("starling.launcher.settings.launcher.language", "Language"),
+                        tr(
+                            "starling.launcher.settings.launcher.language_sub",
+                            "Launcher and game language; applies at once and is saved to options.txt",
+                        ),
+                        SettingControl::Button(&language_str, Action::Language, false),
+                    ),
+                    (
+                        tr(
+                            "starling.launcher.settings.launcher.disable_animations",
+                            "Disable Launcher Animations",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.disable_animations_sub",
+                            "Turn off page transitions, nav rail slides, shimmer & modal animations in launcher",
+                        ),
                         SettingControl::Toggle(
                             c.disable_launcher_animations,
                             Action::ToggleLauncherAnimations,
                         ),
                     ),
                     (
-                        "Disable In-Game Animations",
-                        "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
+                        tr(
+                            "starling.launcher.settings.video.disable_game_animations",
+                            "Disable In-Game Animations",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.disable_game_animations_sub",
+                            "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
+                        ),
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
                     ),
                     (
-                        "PROFILES, WORKER THREADS & STORAGE",
-                        "Isolated game profiles, CPU worker threads, RAM cache & direct server launch",
+                        tr(
+                            "starling.launcher.settings.launcher.section_profiles",
+                            "PROFILES, WORKER THREADS & STORAGE",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.section_profiles_sub",
+                            "Isolated game profiles, CPU worker threads, RAM cache & direct server launch",
+                        ),
                         SettingControl::SectionHeader(&profile_str, Icon::Folder),
                     ),
                     (
-                        "Active game profile",
-                        "Each profile isolates its own worlds, mods and options",
+                        tr(
+                            "starling.launcher.settings.launcher.active_profile",
+                            "Active game profile",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.active_profile_sub",
+                            "Each profile isolates its own worlds, mods and options",
+                        ),
                         SettingControl::Button(&profile_str, Action::Profile, false),
                     ),
                     (
-                        "Open directly in the game",
-                        "Start in the selected instance. H > Launcher and the pause menu can still open the launcher",
+                        tr(
+                            "starling.launcher.settings.launcher.open_directly",
+                            "Open directly in the game",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.open_directly_sub",
+                            "Start in the selected instance. H > Launcher and the pause menu can still open the launcher",
+                        ),
                         SettingControl::Toggle(c.open_directly, Action::ToggleOpenDirectly),
                     ),
                     (
-                        "Input host mode",
-                        "Switch between touchscreen HUD and physical mouse/keyboard",
+                        tr(
+                            "starling.launcher.settings.launcher.input_host",
+                            "Input host mode",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.input_host_sub",
+                            "Switch between touchscreen HUD and physical mouse/keyboard",
+                        ),
                         SettingControl::Button(&input_str, Action::InputHost, false),
                     ),
                     (
-                        "Chunk worker thread ceiling",
-                        "Background worldgen and chunk meshing worker limit",
+                        tr(
+                            "starling.launcher.settings.launcher.worker_limit",
+                            "Chunk worker thread ceiling",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.worker_limit_sub",
+                            "Background worldgen and chunk meshing worker limit",
+                        ),
                         SettingControl::Button(&worker_str, Action::WorkerLimit, false),
                     ),
                     (
-                        "Reusable RAM cache budget",
-                        "Pooled audio & mesh buffer cache ceiling",
+                        tr(
+                            "starling.launcher.settings.launcher.cache_budget",
+                            "Reusable RAM cache budget",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.cache_budget_sub",
+                            "Pooled audio & mesh buffer cache ceiling",
+                        ),
                         SettingControl::Button(&cache_str, Action::CacheBudget, false),
                     ),
                     (
-                        "Quick-join server address",
-                        "Optional server IP:port to connect immediately on Play",
+                        tr(
+                            "starling.launcher.settings.launcher.quick_join",
+                            "Quick-join server address",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.quick_join_sub",
+                            "Optional server IP:port to connect immediately on Play",
+                        ),
                         SettingControl::TextField {
-                            label: "SERVER IP",
+                            label: &server_ip_label,
                             value: &c.server,
                             hint: &server_str,
                             active: self.catalog.editing == Some("server"),
@@ -4234,9 +4793,15 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Open game & world folders",
-                        "Manage saves, resource packs and mods in Android Files",
-                        SettingControl::Button("Open Files", Action::GameFiles, false),
+                        tr(
+                            "starling.launcher.settings.launcher.open_folders",
+                            "Open game & world folders",
+                        ),
+                        tr(
+                            "starling.launcher.settings.launcher.open_folders_sub",
+                            "Manage saves, resource packs and mods in Android Files",
+                        ),
+                        SettingControl::Button(&open_files_label, Action::GameFiles, false),
                     ),
                 ];
 
@@ -4259,8 +4824,8 @@ impl Launcher {
                         y,
                         content_w,
                         card_h,
-                        title,
-                        sub,
+                        &title,
+                        &sub,
                         ctrl,
                     );
                 }
@@ -4346,13 +4911,20 @@ impl Launcher {
                         9.5,
                         [inner_x + 12.0, inner_y + 12.0, 42.0, 20.0],
                         resolved.accent,
-                        "LIVE",
+                        &tr("starling.launcher.settings.theme.live", "LIVE"),
                     );
-                    let p_title = format!(
-                        "{} • {} • {}",
-                        theme_cfg.preset.label(),
-                        if resolved.is_light { "Light" } else { "Dark" },
-                        theme_cfg.background_mode.label()
+                    let p_title = trf(
+                        "starling.launcher.settings.theme.preview_title",
+                        "%s • %s • %s",
+                        &[
+                            &theme_cfg.preset.label(),
+                            &(if resolved.is_light {
+                                tr("starling.launcher.settings.theme.light", "Light")
+                            } else {
+                                tr("starling.launcher.settings.theme.dark", "Dark")
+                            }),
+                            &theme_cfg.background_mode.label(),
+                        ],
                     );
                     let fit_pt =
                         ui.fit_text(Face::SemiBold, 13.5, &p_title, (inner_w - 190.0).max(80.0));
@@ -4364,17 +4936,20 @@ impl Launcher {
                         resolved.text_primary,
                         &fit_pt,
                     );
-                    let p_sub = format!(
-                        "Accent {}  •  Background {}",
-                        theme_cfg.custom_accent_hex,
-                        if resolved.is_gradient {
-                            format!(
-                                "{} → {}",
-                                theme_cfg.gradient_start_hex, theme_cfg.gradient_end_hex
-                            )
-                        } else {
-                            theme_cfg.custom_bg_hex.clone()
-                        }
+                    let p_sub = trf(
+                        "starling.launcher.settings.theme.preview_sub",
+                        "Accent %s  •  Background %s",
+                        &[
+                            &theme_cfg.custom_accent_hex,
+                            &(if resolved.is_gradient {
+                                format!(
+                                    "{} → {}",
+                                    theme_cfg.gradient_start_hex, theme_cfg.gradient_end_hex
+                                )
+                            } else {
+                                theme_cfg.custom_bg_hex.clone()
+                            }),
+                        ],
                     );
                     let fit_ps =
                         ui.fit_text(Face::Regular, 11.0, &p_sub, (inner_w - 190.0).max(80.0));
@@ -4393,7 +4968,10 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         reset_r,
-                        "Reset Default",
+                        &tr(
+                            "starling.launcher.settings.theme.reset_default",
+                            "Reset Default",
+                        ),
                         Action::ResetTheme,
                         false,
                     );
@@ -4406,8 +4984,16 @@ impl Launcher {
                     let half = (content_w - 10.0) * 0.5;
                     let quarter = (half - 6.0) * 0.5;
                     for (i, (lbl, mode, active)) in [
-                        ("Dark", ThemeAppearance::Dark, !resolved.is_light),
-                        ("Light", ThemeAppearance::Light, resolved.is_light),
+                        (
+                            tr("starling.launcher.settings.theme.dark", "Dark"),
+                            ThemeAppearance::Dark,
+                            !resolved.is_light,
+                        ),
+                        (
+                            tr("starling.launcher.settings.theme.light", "Light"),
+                            ThemeAppearance::Light,
+                            resolved.is_light,
+                        ),
                     ]
                     .into_iter()
                     .enumerate()
@@ -4417,7 +5003,7 @@ impl Launcher {
                             ui,
                             &mut self.targets,
                             r,
-                            lbl,
+                            &lbl,
                             Action::SetThemeAppearance(mode),
                             active,
                         );
@@ -4426,12 +5012,15 @@ impl Launcher {
                     }
                     for (i, (lbl, bmode, active)) in [
                         (
-                            "Solid BG",
+                            tr("starling.launcher.settings.theme.solid_bg", "Solid BG"),
                             BackgroundMode::Solid,
                             theme_cfg.background_mode == BackgroundMode::Solid,
                         ),
                         (
-                            "Gradient BG",
+                            tr(
+                                "starling.launcher.settings.theme.gradient_bg",
+                                "Gradient BG",
+                            ),
                             BackgroundMode::Gradient,
                             theme_cfg.background_mode == BackgroundMode::Gradient,
                         ),
@@ -4449,7 +5038,7 @@ impl Launcher {
                             ui,
                             &mut self.targets,
                             r,
-                            lbl,
+                            &lbl,
                             Action::SetThemeBackgroundMode(bmode),
                             active,
                         );
@@ -4466,7 +5055,10 @@ impl Launcher {
                     content_x,
                     cy,
                     my3_accent(),
-                    "PRESET THEMES",
+                    &tr(
+                        "starling.launcher.settings.theme.preset_themes",
+                        "PRESET THEMES",
+                    ),
                 );
                 cy += 22.0;
                 let p_cols = if compact { 2 } else { 4 };
@@ -4561,7 +5153,10 @@ impl Launcher {
                     content_x,
                     cy,
                     my3_accent(),
-                    "CUSTOM ACCENT COLOR",
+                    &tr(
+                        "starling.launcher.settings.theme.custom_accent",
+                        "CUSTOM ACCENT COLOR",
+                    ),
                 );
                 cy += 22.0;
                 if cy + 52.0 >= list_top && cy <= list_bottom {
@@ -4599,7 +5194,7 @@ impl Launcher {
                         cy + 5.0,
                         114.0,
                         40.0,
-                        "ACCENT HEX",
+                        &tr("starling.launcher.settings.theme.accent_hex", "ACCENT HEX"),
                         &theme_cfg.custom_accent_hex,
                         "#9A7BFF",
                         self.catalog.editing == Some("theme_accent"),
@@ -4619,7 +5214,10 @@ impl Launcher {
                     content_x,
                     cy,
                     my3_accent(),
-                    "CUSTOM SOLID BACKGROUND & SURFACE COLORS",
+                    &tr(
+                        "starling.launcher.settings.theme.custom_solid",
+                        "CUSTOM SOLID BACKGROUND & SURFACE COLORS",
+                    ),
                 );
                 cy += 22.0;
                 if cy + 52.0 >= list_top && cy <= list_bottom {
@@ -4659,7 +5257,7 @@ impl Launcher {
                         cy + 5.0,
                         108.0,
                         40.0,
-                        "BG HEX",
+                        &tr("starling.launcher.settings.theme.bg_hex", "BG HEX"),
                         &theme_cfg.custom_bg_hex,
                         "#13111C",
                         self.catalog.editing == Some("theme_bg"),
@@ -4675,7 +5273,7 @@ impl Launcher {
                         cy + 5.0,
                         108.0,
                         40.0,
-                        "CARD HEX",
+                        &tr("starling.launcher.settings.theme.card_hex", "CARD HEX"),
                         &theme_cfg.custom_surface_hex,
                         "#1D192B",
                         self.catalog.editing == Some("theme_surface"),
@@ -4695,7 +5293,10 @@ impl Launcher {
                     content_x,
                     cy,
                     my3_accent(),
-                    "CUSTOM GRADIENT DIRECTION & COLOR STOPS",
+                    &tr(
+                        "starling.launcher.settings.theme.custom_gradient",
+                        "CUSTOM GRADIENT DIRECTION & COLOR STOPS",
+                    ),
                 );
                 cy += 22.0;
                 if cy + 44.0 >= list_top && cy <= list_bottom {
@@ -4722,21 +5323,21 @@ impl Launcher {
                     let stop_w = ((content_w - 36.0) / 3.0).max(80.0);
                     for (i, (lbl, hex_val, field_name)) in [
                         (
-                            "Stop 1",
+                            tr("starling.launcher.settings.theme.stop_1", "Stop 1"),
                             theme_cfg.gradient_start_hex.as_str(),
                             "theme_grad_start",
                         ),
                         (
                             if theme_cfg.use_three_stops {
-                                "Mid Stop"
+                                tr("starling.launcher.settings.theme.mid_stop", "Mid Stop")
                             } else {
-                                "Mid (Off)"
+                                tr("starling.launcher.settings.theme.mid_off", "Mid (Off)")
                             },
                             theme_cfg.gradient_mid_hex.as_str(),
                             "theme_grad_mid",
                         ),
                         (
-                            "End Stop",
+                            tr("starling.launcher.settings.theme.end_stop", "End Stop"),
                             theme_cfg.gradient_end_hex.as_str(),
                             "theme_grad_end",
                         ),
@@ -4749,7 +5350,7 @@ impl Launcher {
                             cy + 5.0,
                             stop_w,
                             40.0,
-                            lbl,
+                            &lbl,
                             hex_val,
                             "#1A1333",
                             self.catalog.editing == Some(field_name),
@@ -4769,20 +5370,27 @@ impl Launcher {
                         ui,
                         &mut self.targets,
                         three_r,
-                        if theme_cfg.use_three_stops {
-                            "3-Stop Gradient: Enabled"
+                        &(if theme_cfg.use_three_stops {
+                            tr(
+                                "starling.launcher.settings.theme.three_stop_enabled",
+                                "3-Stop Gradient: Enabled",
+                            )
                         } else {
-                            "2-Stop Gradient (Tap for 3)"
-                        },
+                            tr(
+                                "starling.launcher.settings.theme.two_stop_tap",
+                                "2-Stop Gradient (Tap for 3)",
+                            )
+                        }),
                         Action::ToggleGradientThreeStops,
                         theme_cfg.use_three_stops,
                     );
                     self.list_targets
                         .push((three_r, Action::ToggleGradientThreeStops));
 
-                    let mid_lbl = format!(
-                        "Mid Stop Position: {:.0}%",
-                        theme_cfg.gradient_mid_pos * 100.0
+                    let mid_lbl = trf(
+                        "starling.launcher.settings.theme.mid_position",
+                        "Mid Stop Position: %s%%",
+                        &[&format!("{:.0}", theme_cfg.gradient_mid_pos * 100.0)],
                     );
                     let mid_r = [content_x + half + 8.0, cy, half, 38.0];
                     button(
@@ -4812,61 +5420,116 @@ impl Launcher {
                 let sys_presets =
                     crate::ha_launcher::client::touch::Settings::list_presets(&game_home, style);
                 let preset_label = format!(
-                    "{} ({} presets) v",
-                    touch_cfg.preset_name,
-                    sys_presets.len()
+                    "{} v",
+                    trf(
+                        "starling.launcher.settings.controls.preset_count",
+                        "%s (%s presets)",
+                        &[&touch_cfg.preset_name, &sys_presets.len()]
+                    )
                 );
-                let preset_sub = format!(
-                    "{}  •  controls/{}/{}.json{}",
-                    touch_cfg.preset_description,
-                    style.storage_subdir(),
-                    touch_cfg.preset_id,
-                    if touch_cfg.is_default_preset() {
-                        " (Protected Default)"
-                    } else {
-                        ""
-                    }
-                );
-                let editor_title = format!("{} Control Editor", sys_name);
-                let editor_sub = match style {
-                    crate::ha_launcher::client::touch::ControlStyle::Mcpe => {
-                        "Customize MCPE controls with exact Minecraft sprites, size, opacity & alignment"
-                    }
-                    crate::ha_launcher::client::touch::ControlStyle::GoyControl => {
-                        "Customize GoyControl buttons, custom keys, toggle, swipe & pass-through"
-                    }
+                let preset_sub = if touch_cfg.is_default_preset() {
+                    trf(
+                        "starling.launcher.settings.controls.preset_sub_protected",
+                        "%s  •  controls/%s/%s.json (Protected Default)",
+                        &[
+                            &touch_cfg.preset_description,
+                            &style.storage_subdir(),
+                            &touch_cfg.preset_id,
+                        ],
+                    )
+                } else {
+                    trf(
+                        "starling.launcher.settings.controls.preset_sub",
+                        "%s  •  controls/%s/%s.json",
+                        &[
+                            &touch_cfg.preset_description,
+                            &style.storage_subdir(),
+                            &touch_cfg.preset_id,
+                        ],
+                    )
                 };
-                let preset_row_title = format!("{} Preset Selector", sys_name);
-                let copy_title = format!("Copy {} Preset ('{}')", sys_name, touch_cfg.preset_name);
+                let editor_title = trf(
+                    "starling.launcher.settings.controls.editor_title",
+                    "%s Control Editor",
+                    &[&sys_name],
+                );
+                let editor_sub = match style {
+                    crate::ha_launcher::client::touch::ControlStyle::Mcpe => tr(
+                        "starling.launcher.settings.controls.editor_sub_mcpe",
+                        "Customize MCPE controls with exact Minecraft sprites, size, opacity & alignment",
+                    ),
+                    crate::ha_launcher::client::touch::ControlStyle::GoyControl => tr(
+                        "starling.launcher.settings.controls.editor_sub_goy",
+                        "Customize GoyControl buttons, custom keys, toggle, swipe & pass-through",
+                    ),
+                };
+                let preset_row_title = trf(
+                    "starling.launcher.settings.controls.preset_selector",
+                    "%s Preset Selector",
+                    &[&sys_name],
+                );
+                let copy_title = trf(
+                    "starling.launcher.settings.controls.copy_title",
+                    "Copy %s Preset ('%s')",
+                    &[&sys_name, &touch_cfg.preset_name],
+                );
                 let copy_btn_label = if self.catalog.editing == Some("profile_name")
                     && self.catalog.config.preset_edit_mode == "copy"
                 {
-                    "Typing Name..."
+                    tr(
+                        "starling.launcher.settings.controls.typing_name",
+                        "Typing Name...",
+                    )
                 } else if self.catalog.editing == Some("profile_desc")
                     && self.catalog.config.preset_edit_mode == "copy"
                 {
-                    "Typing Desc..."
+                    tr(
+                        "starling.launcher.settings.controls.typing_desc",
+                        "Typing Desc...",
+                    )
                 } else {
-                    "Copy Preset"
+                    tr(
+                        "starling.launcher.settings.controls.copy_preset",
+                        "Copy Preset",
+                    )
                 };
-                let edit_meta_title = format!("Edit {} Preset Name & Description", sys_name);
+                let edit_meta_title = trf(
+                    "starling.launcher.settings.controls.edit_meta_title",
+                    "Edit %s Preset Name & Description",
+                    &[&sys_name],
+                );
                 let edit_meta_sub = if touch_cfg.is_default_preset() {
-                    "Default layout is protected and cannot be renamed or overwritten; use Copy Preset"
+                    tr(
+                        "starling.launcher.settings.controls.edit_meta_protected_sub",
+                        "Default layout is protected and cannot be renamed or overwritten; use Copy Preset",
+                    )
                 } else {
-                    "Pencil / Edit: rename or update description of the selected user preset"
+                    tr(
+                        "starling.launcher.settings.controls.edit_meta_sub",
+                        "Pencil / Edit: rename or update description of the selected user preset",
+                    )
                 };
                 let edit_meta_btn = if touch_cfg.is_default_preset() {
-                    "Protected"
+                    tr("starling.launcher.common.protected", "Protected")
                 } else if self.catalog.editing == Some("profile_name")
                     && self.catalog.config.preset_edit_mode == "edit"
                 {
-                    "Typing Name..."
+                    tr(
+                        "starling.launcher.settings.controls.typing_name",
+                        "Typing Name...",
+                    )
                 } else if self.catalog.editing == Some("profile_desc")
                     && self.catalog.config.preset_edit_mode == "edit"
                 {
-                    "Typing Desc..."
+                    tr(
+                        "starling.launcher.settings.controls.typing_desc",
+                        "Typing Desc...",
+                    )
                 } else {
-                    "Edit (Pencil)"
+                    tr(
+                        "starling.launcher.settings.controls.edit_pencil",
+                        "Edit (Pencil)",
+                    )
                 };
 
                 let mouse_sens = format!("{:.0}%", opts.sensitivity * 200.0);
@@ -4885,73 +5548,133 @@ impl Launcher {
                 let invert_y_active = opts.invert_y || touch_cfg.invert_y;
                 let sprint_latch_active = opts.toggle_sprint || touch_cfg.sprint_toggle;
 
-                let rows: [(&str, &str, SettingControl<'_>); 27] = [
+                let camera_badge = tr("starling.launcher.settings.controls.camera_badge", "CAMERA");
+                let ergonomics_badge = tr(
+                    "starling.launcher.settings.controls.ergonomics_badge",
+                    "ERGONOMICS",
+                );
+                let pointer_badge = tr(
+                    "starling.launcher.settings.controls.pointer_badge",
+                    "POINTER & GYRO",
+                );
+                let customize_label = tr(
+                    "starling.launcher.settings.controls.customize",
+                    "Customize Controls",
+                );
+                let export_json_label = tr(
+                    "starling.launcher.settings.controls.export_json",
+                    "Export JSON",
+                );
+                let preset_name_label = tr(
+                    "starling.launcher.settings.controls.preset_name_label",
+                    "PRESET NAME",
+                );
+                let preset_name_hint = tr(
+                    "starling.launcher.settings.controls.preset_name_hint",
+                    "Enter preset name",
+                );
+                let description_label = tr(
+                    "starling.launcher.settings.controls.description_label",
+                    "DESCRIPTION",
+                );
+                let description_hint = tr(
+                    "starling.launcher.settings.controls.description_hint",
+                    "Enter preset description",
+                );
+                let rows: [(String, String, SettingControl<'_>); 27] = [
                     (
-                        "LAYOUT EDITOR & PRESET PROFILES",
-                        "Visual HUD canvas editor, multi-profile switcher, duplication & JSON export",
+                        tr(
+                            "starling.launcher.settings.controls.section_layout",
+                            "LAYOUT EDITOR & PRESET PROFILES",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.section_layout_sub",
+                            "Visual HUD canvas editor, multi-profile switcher, duplication & JSON export",
+                        ),
                         SettingControl::SectionHeader(sys_name, Icon::MenuEquals),
                     ),
                     (
-                        &editor_title,
+                        editor_title,
                         editor_sub,
-                        SettingControl::Button(
-                            "Customize Controls",
-                            Action::OpenControlEditor,
-                            true,
-                        ),
+                        SettingControl::Button(&customize_label, Action::OpenControlEditor, true),
                     ),
                     (
-                        &preset_row_title,
-                        &preset_sub,
+                        preset_row_title,
+                        preset_sub,
                         SettingControl::Button(&preset_label, Action::ControlProfileChooser, false),
                     ),
                     (
-                        &copy_title,
-                        "Duplicate selected layout into a new independent preset with custom name & description",
+                        copy_title,
+                        tr(
+                            "starling.launcher.settings.controls.copy_sub",
+                            "Duplicate selected layout into a new independent preset with custom name & description",
+                        ),
                         if self.catalog.editing == Some("profile_name") {
                             SettingControl::TextField {
-                                label: "PRESET NAME",
+                                label: &preset_name_label,
                                 value: &self.catalog.config.custom_profile_name,
-                                hint: "Enter preset name",
+                                hint: &preset_name_hint,
                                 active: true,
                                 action: Action::Field("profile_name"),
                             }
                         } else {
-                            SettingControl::Button(copy_btn_label, Action::CopyActivePreset, false)
+                            SettingControl::Button(&copy_btn_label, Action::CopyActivePreset, false)
                         },
                     ),
                     (
-                        &edit_meta_title,
+                        edit_meta_title,
                         edit_meta_sub,
                         if self.catalog.editing == Some("profile_desc") {
                             SettingControl::TextField {
-                                label: "DESCRIPTION",
+                                label: &description_label,
                                 value: &self.catalog.config.custom_profile_desc,
-                                hint: "Enter preset description",
+                                hint: &description_hint,
                                 active: true,
                                 action: Action::Field("profile_desc"),
                             }
                         } else {
                             SettingControl::Button(
-                                edit_meta_btn,
+                                &edit_meta_btn,
                                 Action::EditActivePresetMeta,
                                 false,
                             )
                         },
                     ),
                     (
-                        "Export Active Control Preset",
-                        "Export current layout JSON to Horizon Reports & controls folder",
-                        SettingControl::Button("Export JSON", Action::ExportControlProfile, false),
+                        tr(
+                            "starling.launcher.settings.controls.export_preset",
+                            "Export Active Control Preset",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.export_preset_sub",
+                            "Export current layout JSON to Horizon Reports & controls folder",
+                        ),
+                        SettingControl::Button(
+                            &export_json_label,
+                            Action::ExportControlProfile,
+                            false,
+                        ),
                     ),
                     (
-                        "CAMERA LOOK & AIMING SENSITIVITY",
-                        "Touch swipe responsiveness, 3D look multiplier, Y-axis inversion & crosshair mode",
-                        SettingControl::SectionHeader("CAMERA", Icon::Shaders),
+                        tr(
+                            "starling.launcher.settings.controls.section_camera",
+                            "CAMERA LOOK & AIMING SENSITIVITY",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.section_camera_sub",
+                            "Touch swipe responsiveness, 3D look multiplier, Y-axis inversion & crosshair mode",
+                        ),
+                        SettingControl::SectionHeader(&camera_badge, Icon::Shaders),
                     ),
                     (
-                        "Sensitivity (Touch Look Speed)",
-                        "Direct finger drag camera rotation speed multiplier",
+                        tr(
+                            "starling.launcher.settings.controls.touch_sensitivity",
+                            "Sensitivity (Touch Look Speed)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.touch_sensitivity_sub",
+                            "Direct finger drag camera rotation speed multiplier",
+                        ),
                         SettingControl::Slider {
                             value_label: &touch_sens,
                             fraction: touch_sens_frac,
@@ -4960,8 +5683,14 @@ impl Launcher {
                         },
                     ),
                     (
-                        "3D Camera Base Sensitivity",
-                        "Base in-game 3D look sensitivity stored in options.txt",
+                        tr(
+                            "starling.launcher.settings.controls.base_sensitivity",
+                            "3D Camera Base Sensitivity",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.base_sensitivity_sub",
+                            "Base in-game 3D look sensitivity stored in options.txt",
+                        ),
                         SettingControl::Slider {
                             value_label: &mouse_sens,
                             fraction: mouse_sens_frac,
@@ -4970,23 +5699,47 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Invert Y-Axis",
-                        "Inverts vertical camera look direction for touch and mouse",
+                        tr(
+                            "starling.launcher.settings.controls.invert_y",
+                            "Invert Y-Axis",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.invert_y_sub",
+                            "Inverts vertical camera look direction for touch and mouse",
+                        ),
                         SettingControl::Toggle(invert_y_active, Action::ToggleInvertY),
                     ),
                     (
-                        "Split Touch (Aim & Look)",
-                        "Separates aiming and camera look with center crosshair",
+                        tr(
+                            "starling.launcher.settings.controls.split_touch",
+                            "Split Touch (Aim & Look)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.split_touch_sub",
+                            "Separates aiming and camera look with center crosshair",
+                        ),
                         SettingControl::Toggle(touch_cfg.crosshair(), Action::ToggleSplitControls),
                     ),
                     (
-                        "MOVEMENT, HUD SCALE & ERGONOMICS",
-                        "On-screen button scale, thumbstick vs D-Pad, active touch zone & haptics",
-                        SettingControl::SectionHeader("ERGONOMICS", Icon::Settings),
+                        tr(
+                            "starling.launcher.settings.controls.section_movement",
+                            "MOVEMENT, HUD SCALE & ERGONOMICS",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.section_movement_sub",
+                            "On-screen button scale, thumbstick vs D-Pad, active touch zone & haptics",
+                        ),
+                        SettingControl::SectionHeader(&ergonomics_badge, Icon::Settings),
                     ),
                     (
-                        "HUD Button Scale",
-                        "Global size multiplier for on-screen touch buttons",
+                        tr(
+                            "starling.launcher.settings.controls.hud_button_scale",
+                            "HUD Button Scale",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.hud_button_scale_sub",
+                            "Global size multiplier for on-screen touch buttons",
+                        ),
                         SettingControl::Slider {
                             value_label: &btn_scale,
                             fraction: btn_scale_frac,
@@ -4995,72 +5748,141 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Movement Control Scheme",
-                        "Switch between classic D-Pad buttons and analog thumb joystick",
+                        tr(
+                            "starling.launcher.settings.controls.movement_scheme",
+                            "Movement Control Scheme",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.movement_scheme_sub",
+                            "Switch between classic D-Pad buttons and analog thumb joystick",
+                        ),
                         SettingControl::Button(scheme_str, Action::ToggleControlScheme, false),
                     ),
                     (
-                        "Joystick Active Touch Zone",
-                        "Choose Follow Finger, Mid-Bottom Left, Right Side, or Fixed origin",
+                        tr(
+                            "starling.launcher.settings.controls.joystick_zone",
+                            "Joystick Active Touch Zone",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.joystick_zone_sub",
+                            "Choose Follow Finger, Mid-Bottom Left, Right Side, or Fixed origin",
+                        ),
                         SettingControl::Button(zone_str, Action::CycleJoystickZone, false),
                     ),
                     (
-                        "Left-Handed HUD Mirroring",
-                        "Mirrors movement controls to the right side of the screen",
+                        tr(
+                            "starling.launcher.settings.controls.left_handed",
+                            "Left-Handed HUD Mirroring",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.left_handed_sub",
+                            "Mirrors movement controls to the right side of the screen",
+                        ),
                         SettingControl::Toggle(touch_cfg.left_handed, Action::ToggleLeftHanded),
                     ),
                     (
-                        "Toggle Sprint Mode",
-                        "Latch sprint on a single tap instead of holding the sprint button",
+                        tr(
+                            "starling.launcher.settings.controls.toggle_sprint",
+                            "Toggle Sprint Mode",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.toggle_sprint_sub",
+                            "Latch sprint on a single tap instead of holding the sprint button",
+                        ),
                         SettingControl::Toggle(sprint_latch_active, Action::ToggleSprintLatch),
                     ),
                     (
-                        "Inventory Walk Controls",
-                        "Keep movement controls active while inventory or chest screens are open",
+                        tr(
+                            "starling.launcher.settings.controls.inventory_controls",
+                            "Inventory Walk Controls",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.inventory_controls_sub",
+                            "Keep movement controls active while inventory or chest screens are open",
+                        ),
                         SettingControl::Toggle(
                             touch_cfg.inventory_controls,
                             Action::ToggleInventoryControls,
                         ),
                     ),
                     (
-                        "Auto-Jump",
-                        "Automatically jump when walking up 1-block terrain steps",
+                        tr("starling.launcher.settings.controls.auto_jump", "Auto-Jump"),
+                        tr(
+                            "starling.launcher.settings.controls.auto_jump_sub",
+                            "Automatically jump when walking up 1-block terrain steps",
+                        ),
                         SettingControl::Toggle(opts.auto_jump, Action::ToggleAutoJump),
                     ),
                     (
-                        "Control Hub Button",
-                        "Show the top-left control menu button",
+                        tr(
+                            "starling.launcher.settings.controls.control_hub",
+                            "Control Hub Button",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.control_hub_sub",
+                            "Show the top-left control menu button",
+                        ),
                         SettingControl::Toggle(
                             touch_cfg.show_control_hub,
                             Action::ToggleControlHub,
                         ),
                     ),
                     (
-                        "UI Vibration",
-                        "Vibration when pressing interface buttons",
+                        tr(
+                            "starling.launcher.settings.controls.ui_vibration",
+                            "UI Vibration",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.ui_vibration_sub",
+                            "Vibration when pressing interface buttons",
+                        ),
                         SettingControl::Toggle(touch_cfg.ui_vibrate, Action::ToggleTouchUiVibrate),
                     ),
                     (
-                        "Gameplay Vibration",
-                        "Vibration for damage and block breaking",
+                        tr(
+                            "starling.launcher.settings.controls.gameplay_vibration",
+                            "Gameplay Vibration",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.gameplay_vibration_sub",
+                            "Vibration for damage and block breaking",
+                        ),
                         SettingControl::Toggle(touch_cfg.vibrate, Action::ToggleTouchVibrate),
                     ),
                     (
-                        "VIRTUAL MOUSE & GYROSCOPE MOTION",
-                        "Windows 11 menu cursor scaling and motion-assisted gyroscope aiming",
-                        SettingControl::SectionHeader("POINTER & GYRO", Icon::Play),
+                        tr(
+                            "starling.launcher.settings.controls.section_pointer",
+                            "VIRTUAL MOUSE & GYROSCOPE MOTION",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.section_pointer_sub",
+                            "Windows 11 menu cursor scaling and motion-assisted gyroscope aiming",
+                        ),
+                        SettingControl::SectionHeader(&pointer_badge, Icon::Play),
                     ),
                     (
-                        "Authoritative Virtual Mouse",
-                        "Enable virtual mouse pointer in menus and on-demand in GoyControl",
+                        tr(
+                            "starling.launcher.settings.controls.virtual_mouse",
+                            "Authoritative Virtual Mouse",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.virtual_mouse_sub",
+                            "Enable virtual mouse pointer in menus and on-demand in GoyControl",
+                        ),
                         SettingControl::Toggle(
                             touch_cfg.virtual_mouse_enabled,
                             Action::ToggleVirtualMouseEnabled,
                         ),
                     ),
                     (
-                        "Virtual Cursor Scale",
-                        "Adjust size of the Windows 11 virtual mouse arrow in menus",
+                        tr(
+                            "starling.launcher.settings.controls.virtual_cursor_scale",
+                            "Virtual Cursor Scale",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.virtual_cursor_scale_sub",
+                            "Adjust size of the Windows 11 virtual mouse arrow in menus",
+                        ),
                         SettingControl::Slider {
                             value_label: &ptr_size,
                             fraction: ptr_size_frac,
@@ -5069,13 +5891,25 @@ impl Launcher {
                         },
                     ),
                     (
-                        "Gyroscope Aiming",
-                        "Tilt your phone for fine bow and crosshair aiming adjustments",
+                        tr(
+                            "starling.launcher.settings.controls.gyro_aiming",
+                            "Gyroscope Aiming",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.gyro_aiming_sub",
+                            "Tilt your phone for fine bow and crosshair aiming adjustments",
+                        ),
                         SettingControl::Toggle(touch_cfg.gyroscope, Action::ToggleGyro),
                     ),
                     (
-                        "Gyroscope Sensitivity",
-                        "Fine-tune motion tilt speed when Gyroscope Aiming is enabled",
+                        tr(
+                            "starling.launcher.settings.controls.gyro_sensitivity",
+                            "Gyroscope Sensitivity",
+                        ),
+                        tr(
+                            "starling.launcher.settings.controls.gyro_sensitivity_sub",
+                            "Fine-tune motion tilt speed when Gyroscope Aiming is enabled",
+                        ),
                         SettingControl::Slider {
                             value_label: &gyro_sens,
                             fraction: gyro_sens_frac,
@@ -5098,18 +5932,33 @@ impl Launcher {
                     let half_w = (content_w - 10.0) * 0.5;
                     for (i, (title, sub, badge, selected, action)) in [
                         (
-                            "MCPE (Default)",
-                            "Vanilla touch sprites, D-Pad & thumbstick",
-                            "CLASSIC HUD",
+                            tr(
+                                "starling.launcher.settings.controls.mcpe_default",
+                                "MCPE (Default)",
+                            ),
+                            tr(
+                                "starling.launcher.settings.controls.mcpe_sub",
+                                "Vanilla touch sprites, D-Pad & thumbstick",
+                            ),
+                            tr(
+                                "starling.launcher.settings.controls.classic_hud",
+                                "CLASSIC HUD",
+                            ),
                             is_mcpe,
                             Action::SelectControlMode(
                                 crate::ha_launcher::client::touch::ControlStyle::Mcpe,
                             ),
                         ),
                         (
-                            "GoyControl",
-                            "Custom multi-bind HUD, macros & pass-through",
-                            "PRO OVERLAY",
+                            "GoyControl".to_owned(),
+                            tr(
+                                "starling.launcher.settings.controls.goy_sub",
+                                "Custom multi-bind HUD, macros & pass-through",
+                            ),
+                            tr(
+                                "starling.launcher.settings.controls.pro_overlay",
+                                "PRO OVERLAY",
+                            ),
                             is_goy,
                             Action::SelectControlMode(
                                 crate::ha_launcher::client::touch::ControlStyle::GoyControl,
@@ -5185,11 +6034,15 @@ impl Launcher {
                             8.5,
                             [chip_x + 4.0, picker_y + 10.0, chip_w - 8.0, 20.0],
                             if selected { my3_accent() } else { my3_muted() },
-                            if selected { "ACTIVE" } else { badge },
+                            &(if selected {
+                                tr("starling.launcher.common.active_upper", "ACTIVE")
+                            } else {
+                                badge.clone()
+                            }),
                         );
                         let text_x = rx + 44.0;
                         let max_w = (half_w - 134.0).max(56.0);
-                        let fitted = ui.fit_text(Face::SemiBold, 14.5, title, max_w);
+                        let fitted = ui.fit_text(Face::SemiBold, 14.5, &title, max_w);
                         ui.text(
                             Face::SemiBold,
                             14.5,
@@ -5199,7 +6052,7 @@ impl Launcher {
                             &fitted,
                         );
                         let sub_max_w = (half_w - 54.0).max(60.0);
-                        let fitted_sub = ui.fit_text(Face::Regular, 11.5, sub, sub_max_w);
+                        let fitted_sub = ui.fit_text(Face::Regular, 11.5, &sub, sub_max_w);
                         ui.text(
                             Face::Regular,
                             11.5,
@@ -5224,8 +6077,8 @@ impl Launcher {
                         y,
                         content_w,
                         card_h,
-                        title,
-                        sub,
+                        &title,
+                        &sub,
                         ctrl,
                     );
                 }
@@ -5239,70 +6092,146 @@ impl Launcher {
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
 
                 let active_mode_badge = if c.super_perf_mode {
-                    "Super Perf Active"
+                    tr(
+                        "starling.launcher.settings.experimental.badge_super",
+                        "Super Perf Active",
+                    )
                 } else if c.battery_perf_mode {
-                    "Battery Saver Active"
+                    tr(
+                        "starling.launcher.settings.experimental.badge_battery",
+                        "Battery Saver Active",
+                    )
                 } else if c.max_fps_mode {
-                    "260 FPS Uncapped"
+                    tr(
+                        "starling.launcher.settings.experimental.badge_uncapped",
+                        "260 FPS Uncapped",
+                    )
                 } else {
-                    "Balanced Default"
+                    tr(
+                        "starling.launcher.settings.experimental.badge_balanced",
+                        "Balanced Default",
+                    )
                 };
 
-                let rows: [(&str, &str, SettingControl<'_>); 10] = [
+                let engine_tuning_badge = tr(
+                    "starling.launcher.settings.experimental.engine_tuning_badge",
+                    "Engine Tuning",
+                );
+                let rows: [(String, String, SettingControl<'_>); 10] = [
                     (
-                        "PERFORMANCE PROFILES & GPU PIPELINE",
-                        "Hardware-tuned presets for Mali-G52 / Adreno GPUs and high-refresh displays",
-                        SettingControl::SectionHeader(active_mode_badge, Icon::Flask),
+                        tr(
+                            "starling.launcher.settings.experimental.section_performance",
+                            "PERFORMANCE PROFILES & GPU PIPELINE",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.section_performance_sub",
+                            "Hardware-tuned presets for Mali-G52 / Adreno GPUs and high-refresh displays",
+                        ),
+                        SettingControl::SectionHeader(&active_mode_badge, Icon::Flask),
                     ),
                     (
-                        "Super Performance Mode",
-                        "Aggressive chunk culling, fast clouds, minimal particles & Vulkan batching",
+                        tr(
+                            "starling.launcher.settings.experimental.super_perf",
+                            "Super Performance Mode",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.super_perf_sub",
+                            "Aggressive chunk culling, fast clouds, minimal particles & Vulkan batching",
+                        ),
                         SettingControl::Toggle(c.super_perf_mode, Action::ToggleSuperPerf),
                     ),
                     (
-                        "Battery Performance Mode",
-                        "Caps framerate to 60 FPS with VSync and reduces background worker wakeups",
+                        tr(
+                            "starling.launcher.settings.experimental.battery_perf",
+                            "Battery Performance Mode",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.battery_perf_sub",
+                            "Caps framerate to 60 FPS with VSync and reduces background worker wakeups",
+                        ),
                         SettingControl::Toggle(c.battery_perf_mode, Action::ToggleBatteryPerf),
                     ),
                     (
-                        "Max FPS Mode (Uncapped 260 FPS)",
-                        "Disables VSync, unlocks framerate ceiling and requests maximum display Hz",
+                        tr(
+                            "starling.launcher.settings.experimental.max_fps",
+                            "Max FPS Mode (Uncapped 260 FPS)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.max_fps_sub",
+                            "Disables VSync, unlocks framerate ceiling and requests maximum display Hz",
+                        ),
                         SettingControl::Toggle(c.max_fps_mode, Action::ToggleMaxFpsMode),
                     ),
                     (
-                        "LOW-LATENCY INPUT, STREAMING & SCHEDULER",
-                        "Direct touch dispatch, 4 MiB chunk upload budget boost & Android ADPF thermal hints",
-                        SettingControl::SectionHeader("Engine Tuning", Icon::Gear),
+                        tr(
+                            "starling.launcher.settings.experimental.section_latency",
+                            "LOW-LATENCY INPUT, STREAMING & SCHEDULER",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.section_latency_sub",
+                            "Direct touch dispatch, 4 MiB chunk upload budget boost & Android ADPF thermal hints",
+                        ),
+                        SettingControl::SectionHeader(&engine_tuning_badge, Icon::Gear),
                     ),
                     (
-                        "Zero-Latency Touch Pipeline",
-                        "Bypasses redundant pointer filtering for instant camera & virtual mouse response",
+                        tr(
+                            "starling.launcher.settings.experimental.zero_latency",
+                            "Zero-Latency Touch Pipeline",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.zero_latency_sub",
+                            "Bypasses redundant pointer filtering for instant camera & virtual mouse response",
+                        ),
                         SettingControl::Toggle(
                             c.zero_latency_touch,
                             Action::ToggleZeroLatencyTouch,
                         ),
                     ),
                     (
-                        "Fast Chunk Mesh Upload Boost",
-                        "Increases per-frame GPU upload budget to 4 MiB to eliminate movement stutter",
+                        tr(
+                            "starling.launcher.settings.experimental.fast_upload",
+                            "Fast Chunk Mesh Upload Boost",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.fast_upload_sub",
+                            "Increases per-frame GPU upload budget to 4 MiB to eliminate movement stutter",
+                        ),
                         SettingControl::Toggle(c.fast_chunk_upload, Action::ToggleFastChunkUpload),
                     ),
                     (
-                        "Android ADPF Performance Hints",
-                        "Sends real-time CPU thermal & frame-work hints to the Android scheduler",
+                        tr(
+                            "starling.launcher.settings.experimental.adpf",
+                            "Android ADPF Performance Hints",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.adpf_sub",
+                            "Sends real-time CPU thermal & frame-work hints to the Android scheduler",
+                        ),
                         SettingControl::Toggle(
                             c.device.performance_hints,
                             Action::PerformanceHints,
                         ),
                     ),
                     (
-                        "Detailed GPU Pass Profiling",
-                        "Records per-pass GPU timings in diagnostic reports (adds minor overhead)",
+                        tr(
+                            "starling.launcher.settings.experimental.gpu_profiling",
+                            "Detailed GPU Pass Profiling",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.gpu_profiling_sub",
+                            "Records per-pass GPU timings in diagnostic reports (adds minor overhead)",
+                        ),
                         SettingControl::Toggle(c.device.gpu_profile, Action::GpuProfile),
                     ),
                     (
-                        "Experimental Leaf Culling",
-                        "Simplifies dense foliage and changes its appearance; applies on next Play",
+                        tr(
+                            "starling.launcher.settings.experimental.leaf_culling",
+                            "Experimental Leaf Culling",
+                        ),
+                        tr(
+                            "starling.launcher.settings.experimental.leaf_culling_sub",
+                            "Simplifies dense foliage and changes its appearance; applies on next Play",
+                        ),
                         SettingControl::Toggle(
                             c.experimental_leaf_culling,
                             Action::ToggleExperimentalLeaves,
@@ -5329,8 +6258,8 @@ impl Launcher {
                         y,
                         content_w,
                         card_h,
-                        title,
-                        sub,
+                        &title,
+                        &sub,
                         ctrl,
                     );
                 }
@@ -5345,46 +6274,115 @@ impl Launcher {
 
                 let has_err = self.home.join("android-error.txt").is_file();
                 let health_badge = if has_err {
-                    "Crash Log Recorded"
+                    tr(
+                        "starling.launcher.settings.diagnostics.crash_recorded",
+                        "Crash Log Recorded",
+                    )
                 } else {
-                    "Runtime Healthy"
+                    tr(
+                        "starling.launcher.settings.diagnostics.runtime_healthy",
+                        "Runtime Healthy",
+                    )
                 };
 
-                let rows: [(&str, &str, SettingControl<'_>); 7] = [
+                let telemetry_badge = tr(
+                    "starling.launcher.settings.diagnostics.telemetry_badge",
+                    "Telemetry & Saves",
+                );
+                let view_summary_label = tr(
+                    "starling.launcher.settings.diagnostics.view_summary",
+                    "View Summary",
+                );
+                let export_zip_label = tr("starling.launcher.common.export_zip", "Export ZIP");
+                let export_jsonl_label = tr(
+                    "starling.launcher.settings.diagnostics.export_jsonl",
+                    "Export JSONL",
+                );
+                let world_files_label = tr(
+                    "starling.launcher.settings.diagnostics.world_files",
+                    "World Files",
+                );
+                let rows: [(String, String, SettingControl<'_>); 7] = [
                     (
-                        "RUNTIME HEALTH & CRASH DIAGNOSTICS",
-                        "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
-                        SettingControl::SectionHeader(health_badge, Icon::Terminal),
+                        tr(
+                            "starling.launcher.settings.diagnostics.section_health",
+                            "RUNTIME HEALTH & CRASH DIAGNOSTICS",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.section_health_sub",
+                            "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
+                        ),
+                        SettingControl::SectionHeader(&health_badge, Icon::Terminal),
                     ),
                     (
-                        "Inspect logs & device summary",
-                        "Open interactive Diagnostics & Runtime Health Summary dialog",
-                        SettingControl::Button("View Summary", Action::Logs, true),
+                        tr(
+                            "starling.launcher.settings.diagnostics.inspect",
+                            "Inspect logs & device summary",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.inspect_sub",
+                            "Open interactive Diagnostics & Runtime Health Summary dialog",
+                        ),
+                        SettingControl::Button(&view_summary_label, Action::Logs, true),
                     ),
                     (
-                        "Export diagnostic report (.zip)",
-                        "Packages logs and device info into a local ZIP for troubleshooting",
-                        SettingControl::Button("Export ZIP", Action::ExportDiagnostics, false),
+                        tr(
+                            "starling.launcher.settings.diagnostics.export_report",
+                            "Export diagnostic report (.zip)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.export_report_sub",
+                            "Packages logs and device info into a local ZIP for troubleshooting",
+                        ),
+                        SettingControl::Button(&export_zip_label, Action::ExportDiagnostics, false),
                     ),
                     (
-                        "FRAME TELEMETRY & WORLD STORAGE",
-                        "JSONL frame-time recorder and direct access to profile world saves",
-                        SettingControl::SectionHeader("Telemetry & Saves", Icon::Folder),
+                        tr(
+                            "starling.launcher.settings.diagnostics.section_telemetry",
+                            "FRAME TELEMETRY & WORLD STORAGE",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.section_telemetry_sub",
+                            "JSONL frame-time recorder and direct access to profile world saves",
+                        ),
+                        SettingControl::SectionHeader(&telemetry_badge, Icon::Folder),
                     ),
                     (
-                        "Record gameplay performance",
-                        "Captures frame-time and chunk-build telemetry during Play (up to 30 min)",
+                        tr(
+                            "starling.launcher.settings.diagnostics.record_performance",
+                            "Record gameplay performance",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.record_performance_sub",
+                            "Captures frame-time and chunk-build telemetry during Play (up to 30 min)",
+                        ),
                         SettingControl::Toggle(c.record_performance, Action::RecordPerformance),
                     ),
                     (
-                        "Export raw performance data (.jsonl)",
-                        "Share or inspect recorded frame telemetry in Android Files",
-                        SettingControl::Button("Export JSONL", Action::ExportPerformance, false),
+                        tr(
+                            "starling.launcher.settings.diagnostics.export_raw",
+                            "Export raw performance data (.jsonl)",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.export_raw_sub",
+                            "Share or inspect recorded frame telemetry in Android Files",
+                        ),
+                        SettingControl::Button(
+                            &export_jsonl_label,
+                            Action::ExportPerformance,
+                            false,
+                        ),
                     ),
                     (
-                        "World backup & file manager",
-                        "Open worlds folder in system Files to back up or copy saves",
-                        SettingControl::Button("World Files", Action::WorldFiles, false),
+                        tr(
+                            "starling.launcher.settings.diagnostics.world_backup",
+                            "World backup & file manager",
+                        ),
+                        tr(
+                            "starling.launcher.settings.diagnostics.world_backup_sub",
+                            "Open worlds folder in system Files to back up or copy saves",
+                        ),
+                        SettingControl::Button(&world_files_label, Action::WorldFiles, false),
                     ),
                 ];
 
@@ -5407,8 +6405,8 @@ impl Launcher {
                         y,
                         content_w,
                         card_h,
-                        title,
-                        sub,
+                        &title,
+                        &sub,
                         ctrl,
                     );
                 }
@@ -5489,7 +6487,11 @@ impl Launcher {
                 self.install_cancelled.store(true, Ordering::Relaxed);
                 self.install_paused.store(false, Ordering::Relaxed);
                 self.worker = None;
-                self.catalog.status = "Game preparation cancelled.".into();
+                self.catalog.status = tr(
+                    "starling.launcher.status.preparation_cancelled",
+                    "Game preparation cancelled.",
+                )
+                .into();
             }
             Some(Action::PauseCatalogDownload) => {
                 self.catalog.toggle_pause();
@@ -5523,7 +6525,10 @@ impl Launcher {
                         slug: (*id).to_owned(),
                         title: (*title).to_owned(),
                         summary: (*desc).to_owned(),
-                        author: "Horizon Built-in".into(),
+                        author: tr(
+                            "starling.launcher.project.builtin_author",
+                            "Horizon Built-in",
+                        ),
                         downloads: 0,
                         icon: None,
                         page: String::new(),
@@ -5556,14 +6561,20 @@ impl Launcher {
                 }
             }
             Some(Action::UiScale) => self.open_chooser(chooser::Kind::UiScale),
+            Some(Action::Language) => self.open_chooser(chooser::Kind::Language),
+            Some(Action::ChooseLanguage(code)) => {
+                set_language(&self.home, code);
+                self.chooser = None;
+            }
             Some(Action::ChooseUiScale(pct)) => {
                 self.catalog.config.ui_scale_percent = pct;
                 crate::ha_launcher::client::ui_theme::set_ui_scale_percent(pct);
                 self.catalog.config.save(&self.home)?;
                 self.chooser = None;
-                self.catalog.status = format!(
-                    "Launcher UI scale set to {}.",
-                    self.catalog.config.ui_scale_label()
+                self.catalog.status = trf(
+                    "starling.launcher.status.ui_scale_set",
+                    "Launcher UI scale set to %s.",
+                    &[&self.catalog.config.ui_scale_label()],
                 );
             }
             // Video settings mutations
@@ -5642,9 +6653,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.catalog.status = if self.catalog.config.super_perf_mode {
-                    "Super Performance Mode enabled: fast chunk culling, minimal particles & Vulkan batching."
+                    tr("starling.launcher.status.super_perf_enabled", "Super Performance Mode enabled: fast chunk culling, minimal particles & Vulkan batching.")
                 } else {
-                    "Super Performance Mode disabled."
+                    tr("starling.launcher.status.super_perf_disabled", "Super Performance Mode disabled.")
                 }
                 .into();
             }
@@ -5660,9 +6671,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.catalog.status = if self.catalog.config.battery_perf_mode {
-                    "Battery Performance Mode enabled: 60 FPS cap with VSync and balanced workers."
+                    tr("starling.launcher.status.battery_perf_enabled", "Battery Performance Mode enabled: 60 FPS cap with VSync and balanced workers.")
                 } else {
-                    "Battery Performance Mode disabled."
+                    tr("starling.launcher.status.battery_perf_disabled", "Battery Performance Mode disabled.")
                 }
                 .into();
             }
@@ -5674,9 +6685,15 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.catalog.status = if self.catalog.config.max_fps_mode {
-                    "Max FPS Mode enabled: 260 FPS uncapped with VSync disabled."
+                    tr(
+                        "starling.launcher.status.max_fps_enabled",
+                        "Max FPS Mode enabled: 260 FPS uncapped with VSync disabled.",
+                    )
                 } else {
-                    "Max FPS Mode disabled."
+                    tr(
+                        "starling.launcher.status.max_fps_disabled",
+                        "Max FPS Mode disabled.",
+                    )
                 }
                 .into();
             }
@@ -5684,9 +6701,15 @@ impl Launcher {
                 self.catalog.config.zero_latency_touch = !self.catalog.config.zero_latency_touch;
                 self.catalog.config.save(&self.home)?;
                 self.catalog.status = if self.catalog.config.zero_latency_touch {
-                    "Zero-Latency Touch Pipeline active."
+                    tr(
+                        "starling.launcher.status.zero_latency_active",
+                        "Zero-Latency Touch Pipeline active.",
+                    )
                 } else {
-                    "Standard touch pipeline active."
+                    tr(
+                        "starling.launcher.status.standard_touch_active",
+                        "Standard touch pipeline active.",
+                    )
                 }
                 .into();
             }
@@ -5699,9 +6722,15 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.catalog.status = if self.catalog.config.fast_chunk_upload {
-                    "Fast Chunk Mesh Upload Boost active."
+                    tr(
+                        "starling.launcher.status.fast_upload_active",
+                        "Fast Chunk Mesh Upload Boost active.",
+                    )
                 } else {
-                    "Standard chunk mesh upload active."
+                    tr(
+                        "starling.launcher.status.standard_upload_active",
+                        "Standard chunk mesh upload active.",
+                    )
                 }
                 .into();
             }
@@ -5712,10 +6741,10 @@ impl Launcher {
                     &game_home.join("horizon-touch.json"),
                 );
                 touch.switch_control_system(&game_home, style);
-                self.catalog.status = format!(
-                    "Control Mode set to {} (Active preset: '{}').",
-                    style.label(),
-                    touch.preset_name
+                self.catalog.status = trf(
+                    "starling.launcher.status.control_mode_set",
+                    "Control Mode set to %s (Active preset: '%s').",
+                    &[&style.label(), &touch.preset_name],
                 );
             }
             Some(Action::OpenControlEditor) => {
@@ -5735,10 +6764,10 @@ impl Launcher {
                     } else {
                         let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
                     }
-                    self.catalog.status = format!(
-                        "Saved {} preset '{}'.",
-                        tc.settings.control_style.label(),
-                        tc.settings.preset_name
+                    self.catalog.status = trf(
+                        "starling.launcher.status.preset_saved",
+                        "Saved %s preset '%s'.",
+                        &[&tc.settings.control_style.label(), &tc.settings.preset_name],
                     );
                 }
             }
@@ -5755,11 +6784,10 @@ impl Launcher {
                     crate::ha_launcher::client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
-                    self.catalog.status = format!(
-                        "Selected {} preset '{}' ({}).",
-                        style.label(),
-                        meta.name,
-                        meta.description
+                    self.catalog.status = trf(
+                        "starling.launcher.status.preset_selected",
+                        "Selected %s preset '%s' (%s).",
+                        &[&style.label(), &meta.name, &meta.description],
                     );
                 }
                 self.chooser = None;
@@ -5770,13 +6798,18 @@ impl Launcher {
                     &game_home.join("horizon-touch.json"),
                 );
                 self.catalog.config.preset_edit_mode = "copy".into();
-                self.catalog.config.custom_profile_name = format!("{} Copy", touch.preset_name);
+                self.catalog.config.custom_profile_name = trf(
+                    "starling.launcher.status.preset_copy_suffix",
+                    "%s Copy",
+                    &[&touch.preset_name],
+                );
                 self.catalog.config.custom_profile_desc = touch.preset_description.clone();
                 self.catalog.editing = Some("profile_name");
                 crate::ha_launcher::platform::show(&self.catalog.config.custom_profile_name);
-                self.catalog.status = format!(
-                    "Step 1/2: Enter new {} preset name and press Enter.",
-                    touch.control_style.label()
+                self.catalog.status = trf(
+                    "starling.launcher.status.preset_new_name_step",
+                    "Step 1/2: Enter new %s preset name and press Enter.",
+                    &[&touch.control_style.label()],
                 );
             }
             Some(Action::EditActivePresetMeta) => {
@@ -5785,9 +6818,10 @@ impl Launcher {
                     &game_home.join("horizon-touch.json"),
                 );
                 if touch.is_default_preset() {
-                    self.catalog.status = format!(
-                        "{} Default preset is protected and cannot be renamed or overwritten. Use 'Copy Preset' to create an editable copy.",
-                        touch.control_style.label()
+                    self.catalog.status = trf(
+                        "starling.launcher.status.preset_protected",
+                        "%s Default preset is protected and cannot be renamed or overwritten. Use 'Copy Preset' to create an editable copy.",
+                        &[&touch.control_style.label()],
                     );
                 } else {
                     self.catalog.config.preset_edit_mode = "edit".into();
@@ -5795,9 +6829,10 @@ impl Launcher {
                     self.catalog.config.custom_profile_desc = touch.preset_description.clone();
                     self.catalog.editing = Some("profile_name");
                     crate::ha_launcher::platform::show(&self.catalog.config.custom_profile_name);
-                    self.catalog.status = format!(
-                        "Step 1/2: Edit {} preset name and press Enter.",
-                        touch.control_style.label()
+                    self.catalog.status = trf(
+                        "starling.launcher.status.preset_edit_name_step",
+                        "Step 1/2: Edit %s preset name and press Enter.",
+                        &[&touch.control_style.label()],
                     );
                 }
             }
@@ -5807,13 +6842,18 @@ impl Launcher {
                     &game_home.join("horizon-touch.json"),
                 );
                 self.catalog.config.preset_edit_mode = "copy".into();
-                self.catalog.config.custom_profile_name = format!("{} Copy", touch.preset_name);
+                self.catalog.config.custom_profile_name = trf(
+                    "starling.launcher.status.preset_copy_suffix",
+                    "%s Copy",
+                    &[&touch.preset_name],
+                );
                 self.catalog.config.custom_profile_desc = touch.preset_description.clone();
                 self.catalog.editing = Some("profile_name");
                 crate::ha_launcher::platform::show(&self.catalog.config.custom_profile_name);
-                self.catalog.status = format!(
-                    "Step 1/2: Enter new {} preset name and press Enter.",
-                    touch.control_style.label()
+                self.catalog.status = trf(
+                    "starling.launcher.status.preset_new_name_step",
+                    "Step 1/2: Enter new %s preset name and press Enter.",
+                    &[&touch.control_style.label()],
                 );
             }
             Some(Action::ExportControlProfile) => {
@@ -5829,11 +6869,14 @@ impl Launcher {
                             .to_string_lossy()
                             .into_owned();
                         let _ = crate::ha_launcher::platform::open_documents("reports");
-                        self.catalog.status = format!(
-                            "Exported '{}' to Reports & controls/{}/{}.json.",
-                            file_name,
-                            touch.control_style.storage_subdir(),
-                            touch.preset_id
+                        self.catalog.status = trf(
+                            "starling.launcher.status.preset_exported",
+                            "Exported '%s' to Reports & controls/%s/%s.json.",
+                            &[
+                                &file_name,
+                                &touch.control_style.storage_subdir(),
+                                &touch.preset_id,
+                            ],
                         );
                     }
                     Err(e) => self.catalog.status = e.to_string(),
@@ -5852,10 +6895,13 @@ impl Launcher {
                 let _ = crate::ha_launcher::platform::open_documents(
                     crate::ha_launcher::document_store::ROOT,
                 );
-                self.catalog.status = format!(
-                    "Place any .json preset file in controls/{}/ and select it under {} Preset Selector.",
-                    touch.control_style.storage_subdir(),
-                    touch.control_style.label()
+                self.catalog.status = trf(
+                    "starling.launcher.status.preset_import_hint",
+                    "Place any .json preset file in controls/%s/ and select it under %s Preset Selector.",
+                    &[
+                        &touch.control_style.storage_subdir(),
+                        &touch.control_style.label(),
+                    ],
                 );
             }
             Some(Action::MouseSensDelta(delta)) => {
@@ -5969,15 +7015,15 @@ impl Launcher {
                 self.catalog.config.cache_budget_mib = mib.min(1024);
                 self.catalog.config.save(&self.home)?;
                 self.chooser = None;
-                self.catalog.status = "Disposable cache budget saved. Applies on next Play; not a total RAM or VRAM limit.".into();
+                self.catalog.status = tr("starling.launcher.status.cache_budget_saved", "Disposable cache budget saved. Applies on next Play; not a total RAM or VRAM limit.").into();
             }
             Some(Action::ToggleBundled(id)) => {
                 self.toggle_bundled_mod(id)?;
             }
             Some(Action::GameFiles) => {
                 self.catalog.status = if crate::ha_launcher::platform::open_documents(crate::ha_launcher::document_store::ROOT) {
-                    "Game files opened. Worlds, mods, packs, shaders and reports are available here."
-                } else { "Open system Files > Starling." }.into();
+                    tr("starling.launcher.status.game_files_opened", "Game files opened. Worlds, mods, packs, shaders and reports are available here.")
+                } else { tr("starling.launcher.status.open_files_starling", "Open system Files > Starling.") }.into();
             }
             Some(Action::WorldFiles) => {
                 let id = crate::ha_launcher::document_store::folder_id(
@@ -5985,15 +7031,15 @@ impl Launcher {
                     "worlds",
                 );
                 self.catalog.status = if crate::ha_launcher::platform::open_documents(&id) {
-                    "In Android Files, select a complete world folder, then Copy to a folder you choose."
-                } else { "Open system Files > Starling > Worlds. Copy complete world folders while the game is closed." }.into();
+                    tr("starling.launcher.status.world_copy_hint", "In Android Files, select a complete world folder, then Copy to a folder you choose.")
+                } else { tr("starling.launcher.status.world_files_hint", "Open system Files > Starling > Worlds. Copy complete world folders while the game is closed.") }.into();
             }
             Some(Action::WorkerLimit) => self.open_chooser(chooser::Kind::WorkerLimit),
             Some(Action::ChooseWorkerLimit(limit)) => {
                 self.catalog.config.worker_limit = limit.min(64);
                 self.catalog.config.save(&self.home)?;
                 self.chooser = None;
-                self.catalog.status = "Chunk worker ceiling saved. Applies on the next Play; other engine threads are unchanged.".into();
+                self.catalog.status = tr("starling.launcher.status.worker_ceiling_saved", "Chunk worker ceiling saved. Applies on the next Play; other engine threads are unchanged.").into();
             }
             Some(Action::DisplayHz) => self.open_chooser(chooser::Kind::DisplayHz),
             Some(Action::ChooseDisplayHz(hz)) => {
@@ -6005,13 +7051,13 @@ impl Launcher {
             }
             Some(Action::PerformanceHints) => {
                 self.catalog.config.device.performance_hints ^= true;
-                self.catalog.status="ADPF gives Android CPU frame-work hints on supported devices. It does not cap FPS or guarantee a speedup.".into();
+                self.catalog.status=tr("starling.launcher.status.adpf_note", "ADPF gives Android CPU frame-work hints on supported devices. It does not cap FPS or guarantee a speedup.").into();
                 self.catalog.config.save(&self.home)?;
                 crate::ha_launcher::device_runtime::configure(self.catalog.config.device);
             }
             Some(Action::GpuProfile) => {
                 self.catalog.config.device.gpu_profile ^= true;
-                self.catalog.status="Detailed GPU profiling records diagnostics and has overhead. Reports remain on this device.".into();
+                self.catalog.status=tr("starling.launcher.status.gpu_profiling_note", "Detailed GPU profiling records diagnostics and has overhead. Reports remain on this device.").into();
                 self.catalog.config.save(&self.home)?;
                 crate::ha_launcher::device_runtime::configure(self.catalog.config.device);
             }
@@ -6040,9 +7086,17 @@ impl Launcher {
                     folder,
                 );
                 self.catalog.status = if crate::ha_launcher::platform::open_documents(&id) {
-                    "Opened in Files. Return here after copying files.".into()
+                    tr(
+                        "starling.launcher.status.opened_in_files",
+                        "Opened in Files. Return here after copying files.",
+                    )
+                    .into()
                 } else {
-                    "Open the system Files app and choose Starling.".into()
+                    tr(
+                        "starling.launcher.status.open_files_app",
+                        "Open the system Files app and choose Starling.",
+                    )
+                    .into()
                 };
             }
             Some(Action::Import(kind)) => {
@@ -6069,9 +7123,15 @@ impl Launcher {
             }
             Some(Action::Repository) => {
                 self.catalog.status = if crate::ha_launcher::platform::open_repository() {
-                    "Repository opened in browser."
+                    tr(
+                        "starling.launcher.status.repository_opened",
+                        "Repository opened in browser.",
+                    )
                 } else {
-                    "No browser available to open the repository."
+                    tr(
+                        "starling.launcher.status.no_browser",
+                        "No browser available to open the repository.",
+                    )
                 }
                 .into();
             }
@@ -6351,8 +7411,11 @@ impl Launcher {
                     if let Err(e) = std::fs::remove_dir_all(&dir)
                         && e.kind() != std::io::ErrorKind::NotFound
                     {
-                        self.catalog.status =
-                            format!("Profile {} was not deleted: {e}", profile + 1);
+                        self.catalog.status = trf(
+                            "starling.launcher.status.profile_not_deleted",
+                            "Profile %s was not deleted: %s",
+                            &[&(profile + 1), &e],
+                        );
                     }
                     if self.catalog.config.profile == profile {
                         self.catalog.config.profile = 0;
@@ -6371,10 +7434,13 @@ impl Launcher {
             Some(Action::Logs) => {
                 self.catalog.status = crate::ha_launcher::diagnostics::summary(&self.home);
                 if let Ok(error) = std::fs::read_to_string(self.home.join("android-error.txt")) {
-                    self.catalog.status = format!(
-                        "Last handled error: {}. {}",
-                        crate::ha_launcher::diagnostics::redact(&error),
-                        self.catalog.status
+                    self.catalog.status = trf(
+                        "starling.launcher.status.last_handled_error",
+                        "Last handled error: %s. %s",
+                        &[
+                            &crate::ha_launcher::diagnostics::redact(&error),
+                            &self.catalog.status.clone(),
+                        ],
                     );
                 }
                 self.diagnostics_modal_open = true;
@@ -6385,21 +7451,34 @@ impl Launcher {
             Some(Action::OpenReportsFolder) => {
                 self.diagnostics_modal_open = false;
                 self.catalog.status = if crate::ha_launcher::platform::open_documents("reports") {
-                    "Opened Reports folder in system Files.".into()
+                    tr(
+                        "starling.launcher.status.reports_folder_opened",
+                        "Opened Reports folder in system Files.",
+                    )
+                    .into()
                 } else {
-                    "Reports are saved in Starling's diagnostics.".into()
+                    tr(
+                        "starling.launcher.status.reports_saved",
+                        "Reports are saved in Starling's diagnostics.",
+                    )
+                    .into()
                 };
             }
             Some(Action::ToggleOpenDirectly) => {
                 self.catalog.config.open_directly = !self.catalog.config.open_directly;
                 self.catalog.config.save(&self.home)?;
                 self.catalog.status = if self.catalog.config.open_directly {
-                    format!(
-                        "Starling now opens directly in profile {}. Press Launcher in the H menu or the pause menu to come back.",
-                        self.catalog.config.profile + 1
+                    trf(
+                        "starling.launcher.status.opens_directly",
+                        "Starling now opens directly in profile %s. Press Launcher in the H menu or the pause menu to come back.",
+                        &[&(self.catalog.config.profile + 1)],
                     )
                 } else {
-                    "Starling opens in the launcher.".into()
+                    tr(
+                        "starling.launcher.status.opens_in_launcher",
+                        "Starling opens in the launcher.",
+                    )
+                    .into()
                 };
             }
             Some(Action::ToggleLauncherAnimations) => {
@@ -6410,9 +7489,15 @@ impl Launcher {
                 );
                 self.catalog.config.save(&self.home)?;
                 self.catalog.status = if self.catalog.config.disable_launcher_animations {
-                    "Launcher animations disabled (instant page & modal transitions)."
+                    tr(
+                        "starling.launcher.status.launcher_anim_disabled",
+                        "Launcher animations disabled (instant page & modal transitions).",
+                    )
                 } else {
-                    "Launcher animations enabled."
+                    tr(
+                        "starling.launcher.status.launcher_anim_enabled",
+                        "Launcher animations enabled.",
+                    )
                 }
                 .into();
             }
@@ -6424,9 +7509,9 @@ impl Launcher {
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.modify_touch_settings(|t| t.disable_game_animations = next);
                 self.catalog.status = if next {
-                    "In-game animations disabled (static textures, instant FOV/menus, no view bobbing)."
+                    tr("starling.launcher.status.game_anim_disabled", "In-game animations disabled (static textures, instant FOV/menus, no view bobbing).")
                 } else {
-                    "In-game animations enabled."
+                    tr("starling.launcher.status.game_anim_enabled", "In-game animations enabled.")
                 }
                 .into();
             }
@@ -6434,8 +7519,11 @@ impl Launcher {
                 let home = self.home.clone();
                 let (sender, receiver) = mpsc::channel();
                 self.diagnostic_export = Some(receiver);
-                self.catalog.status =
-                    "Preparing local diagnostic ZIP. No upload; review before sharing.".into();
+                self.catalog.status = tr(
+                    "starling.launcher.status.preparing_zip",
+                    "Preparing local diagnostic ZIP. No upload; review before sharing.",
+                )
+                .into();
                 std::thread::spawn(move || {
                     let result = crate::ha_launcher::diagnostics::export(&home).map(|p| {
                         p.file_name()
@@ -6454,12 +7542,16 @@ impl Launcher {
                 }
                 self.catalog.config.save(&self.home)?;
                 self.catalog.status = if self.catalog.config.record_performance {
-                    "Recording starts on Play. Detailed timings add overhead. Return here to save the report."
-                } else { "Performance recording off." }.into();
+                    tr("starling.launcher.status.recording_starts", "Recording starts on Play. Detailed timings add overhead. Return here to save the report.")
+                } else { tr("starling.launcher.status.recording_off", "Performance recording off.") }.into();
             }
             Some(Action::ExportPerformance) => {
                 self.catalog.status = match crate::ha_launcher::performance::export(&self.home) {
-                    Ok(()) => "Reports opened in Files. Copy or share a report from there.".into(),
+                    Ok(()) => tr(
+                        "starling.launcher.status.reports_opened",
+                        "Reports opened in Files. Copy or share a report from there.",
+                    )
+                    .into(),
                     Err(e) => e,
                 };
             }
@@ -6470,7 +7562,11 @@ impl Launcher {
                 );
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = format!("Applied '{}' theme.", preset.label());
+                self.catalog.status = trf(
+                    "starling.launcher.status.theme_applied",
+                    "Applied '%s' theme.",
+                    &[&preset.label()],
+                );
             }
             Some(Action::SetThemeAppearance(appearance)) => {
                 self.catalog.config.theme.appearance = appearance;
@@ -6486,7 +7582,11 @@ impl Launcher {
                 );
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = format!("Switched to {}.", appearance.label());
+                self.catalog.status = trf(
+                    "starling.launcher.status.switched_to",
+                    "Switched to %s.",
+                    &[&appearance.label()],
+                );
             }
             Some(Action::SetThemeBackgroundMode(mode)) => {
                 self.catalog.config.theme.background_mode = mode;
@@ -6495,7 +7595,11 @@ impl Launcher {
                 );
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = format!("Background style set to {}.", mode.label());
+                self.catalog.status = trf(
+                    "starling.launcher.status.background_style_set",
+                    "Background style set to %s.",
+                    &[&mode.label()],
+                );
             }
             Some(Action::SetGradientDirection(dir)) => {
                 self.catalog.config.theme.gradient_direction = dir;
@@ -6506,7 +7610,11 @@ impl Launcher {
                 );
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = format!("Gradient direction set to {}.", dir.label());
+                self.catalog.status = trf(
+                    "starling.launcher.status.gradient_direction_set",
+                    "Gradient direction set to %s.",
+                    &[&dir.label()],
+                );
             }
             Some(Action::ToggleGradientThreeStops) => {
                 self.catalog.config.theme.use_three_stops =
@@ -6601,7 +7709,11 @@ impl Launcher {
                 );
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = "Theme reset to Horizon default (Obsidian Violet).".into();
+                self.catalog.status = tr(
+                    "starling.launcher.status.theme_reset",
+                    "Theme reset to Horizon default (Obsidian Violet).",
+                )
+                .into();
             }
             Some(Action::SkipIntro) => {
                 self.anim.intro_done = true;
@@ -6619,6 +7731,9 @@ impl Launcher {
             Some(Action::SetInstalledFilter(filter)) => {
                 self.catalog.installed_filter = filter;
                 self.catalog.scroll = 0.0;
+            }
+            Some(Action::SetAllLocal(on)) => {
+                self.catalog.set_all_local(&self.home, on);
             }
             Some(Action::CycleInstalledSort) => {
                 self.catalog.installed_sort = self.catalog.installed_sort.next();
@@ -6732,7 +7847,8 @@ impl Launcher {
                 }
             }
             Some(Action::FmOpenNewFolder) => {
-                self.catalog.fm_input_text = "New Folder".into();
+                self.catalog.fm_input_text =
+                    tr("starling.launcher.files.new_folder_default", "New Folder").into();
                 self.catalog.fm_modal = Some(crate::ha_launcher::catalog::FmModal::NewFolder);
                 self.catalog.editing = Some("fm_new_folder");
                 crate::ha_launcher::platform::show(&self.catalog.fm_input_text);
@@ -6744,8 +7860,11 @@ impl Launcher {
                 if let Some(entry) = self.catalog.fm_entries.get(idx).cloned() {
                     if crate::ha_launcher::document_store::is_protected_root_folder(&entry.rel_path)
                     {
-                        self.catalog.status =
-                            "Built-in profile root folders cannot be renamed.".into();
+                        self.catalog.status = tr(
+                            "starling.launcher.files.builtin_root_no_rename",
+                            "Built-in profile root folders cannot be renamed.",
+                        )
+                        .into();
                     } else {
                         self.catalog.fm_input_text = entry.name;
                         self.catalog.fm_modal =
@@ -6760,8 +7879,11 @@ impl Launcher {
             Some(Action::FmOpenRenameSelected) => {
                 if let Some(rel) = self.catalog.fm_selected.iter().next().cloned() {
                     if crate::ha_launcher::document_store::is_protected_root_folder(&rel) {
-                        self.catalog.status =
-                            "Built-in profile root folders cannot be renamed.".into();
+                        self.catalog.status = tr(
+                            "starling.launcher.files.builtin_root_no_rename",
+                            "Built-in profile root folders cannot be renamed.",
+                        )
+                        .into();
                     } else {
                         let cur_name = rel.rsplit_once('/').map_or(rel.as_str(), |(_, n)| n);
                         self.catalog.fm_input_text = cur_name.to_owned();
@@ -6771,7 +7893,11 @@ impl Launcher {
                         crate::ha_launcher::platform::show(&self.catalog.fm_input_text);
                     }
                 } else {
-                    self.catalog.status = "Select a single file or folder to rename.".into();
+                    self.catalog.status = tr(
+                        "starling.launcher.files.select_single_rename",
+                        "Select a single file or folder to rename.",
+                    )
+                    .into();
                 }
             }
             Some(Action::FmSubmitRename) => {
@@ -6781,8 +7907,11 @@ impl Launcher {
                 if let Some(entry) = self.catalog.fm_entries.get(idx).cloned() {
                     if crate::ha_launcher::document_store::is_protected_root_folder(&entry.rel_path)
                     {
-                        self.catalog.status =
-                            "Built-in profile root folders cannot be deleted.".into();
+                        self.catalog.status = tr(
+                            "starling.launcher.files.builtin_root_no_delete",
+                            "Built-in profile root folders cannot be deleted.",
+                        )
+                        .into();
                     } else {
                         self.catalog.fm_modal =
                             Some(crate::ha_launcher::catalog::FmModal::ConfirmDelete {
@@ -6793,7 +7922,11 @@ impl Launcher {
             }
             Some(Action::FmRequestDeleteSelected) => {
                 if self.catalog.fm_selected.is_empty() {
-                    self.catalog.status = "Select one or more items to delete.".into();
+                    self.catalog.status = tr(
+                        "starling.launcher.files.select_items_delete",
+                        "Select one or more items to delete.",
+                    )
+                    .into();
                 } else {
                     let paths: Vec<String> = self
                         .catalog
@@ -6805,8 +7938,11 @@ impl Launcher {
                         .cloned()
                         .collect();
                     if paths.is_empty() {
-                        self.catalog.status =
-                            "Built-in profile root folders cannot be deleted.".into();
+                        self.catalog.status = tr(
+                            "starling.launcher.files.builtin_root_no_delete",
+                            "Built-in profile root folders cannot be deleted.",
+                        )
+                        .into();
                     } else {
                         self.catalog.fm_modal =
                             Some(crate::ha_launcher::catalog::FmModal::ConfirmDelete { paths });
@@ -6873,7 +8009,11 @@ impl Launcher {
                         Err(e) => self.catalog.status = e,
                     }
                 } else {
-                    self.catalog.status = "Select a file to export.".into();
+                    self.catalog.status = tr(
+                        "starling.launcher.files.select_file_export",
+                        "Select a file to export.",
+                    )
+                    .into();
                 }
             }
             Some(Action::FmCloseModal) => {
@@ -6903,14 +8043,19 @@ impl Launcher {
             list.serialize(),
         )?;
         self.catalog.refresh(&self.home);
-        self.catalog.status = format!(
-            "Bundled {id} {}. Applies on Play; settings are in Options > Mods.",
-            if enabled {
-                "disabled"
-            } else {
-                "installed & enabled"
-            }
-        );
+        self.catalog.status = if enabled {
+            trf(
+                "starling.launcher.status.bundled_disabled",
+                "Bundled %s disabled. Applies on Play; settings are in Options > Mods.",
+                &[&id],
+            )
+        } else {
+            trf(
+                "starling.launcher.status.bundled_enabled",
+                "Bundled %s installed & enabled. Applies on Play; settings are in Options > Mods.",
+                &[&id],
+            )
+        };
         Ok(())
     }
 
@@ -7054,12 +8199,15 @@ impl Launcher {
                     let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
                 }
                 if closed || tc.editor.is_none() {
-                    self.catalog.status = format!(
-                        "Saved {} preset '{}' (controls/{}/{}.json).",
-                        tc.settings.control_style.label(),
-                        tc.settings.preset_name,
-                        tc.settings.control_style.storage_subdir(),
-                        tc.settings.preset_id
+                    self.catalog.status = trf(
+                        "starling.launcher.status.preset_saved_path",
+                        "Saved %s preset '%s' (controls/%s/%s.json).",
+                        &[
+                            &tc.settings.control_style.label(),
+                            &tc.settings.preset_name,
+                            &tc.settings.control_style.storage_subdir(),
+                            &tc.settings.preset_id,
+                        ],
                     );
                     self.control_editor = None;
                 }
@@ -7216,7 +8364,10 @@ fn wrap_text_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Ve
         }
     }
     if lines.is_empty() {
-        lines.push("No additional description available.".into());
+        lines.push(tr(
+            "starling.launcher.project.no_description",
+            "No additional description available.",
+        ));
     }
     lines
 }

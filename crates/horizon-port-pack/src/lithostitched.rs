@@ -124,7 +124,9 @@ fn ids(v: &Value) -> Option<Vec<String>> {
     }
 }
 
-/// NeoForge's load conditions (`neoforge:conditions`): all must pass.
+/// The loaders' load conditions (`neoforge:conditions`, and Forge's
+/// `forge:conditions` with its `forge:` condition types): all must pass.
+/// A condition of a kind not read here does not pass.
 pub(crate) fn conditions_pass(v: &Value, loaded: &dyn Fn(&str) -> bool) -> bool {
     fn pass(c: &Value, loaded: &dyn Fn(&str) -> bool) -> bool {
         let all = |key: &str| {
@@ -134,18 +136,25 @@ pub(crate) fn conditions_pass(v: &Value, loaded: &dyn Fn(&str) -> bool) -> bool 
                 .flatten()
                 .all(|c| pass(c, loaded))
         };
-        match c["type"].as_str() {
-            Some("neoforge:mod_loaded") => c["modid"].as_str().is_some_and(loaded),
-            Some("neoforge:true") => true,
-            Some("neoforge:not") => !pass(&c["value"], loaded),
-            Some("neoforge:and") => all("values"),
-            Some("neoforge:or") => {
+        // Forge's conditions are NeoForge's under the old namespace.
+        let kind = c["type"]
+            .as_str()
+            .map(|t| t.strip_prefix("forge:").unwrap_or(t));
+        match kind {
+            Some("neoforge:mod_loaded" | "mod_loaded") => c["modid"].as_str().is_some_and(loaded),
+            Some("neoforge:true" | "true") => true,
+            Some("neoforge:not" | "not") => !pass(&c["value"], loaded),
+            Some("neoforge:and" | "and") => all("values"),
+            Some("neoforge:or" | "or") => {
                 (c["values"].as_array().into_iter().flatten()).any(|c| pass(c, loaded))
             }
             _ => false,
         }
     }
-    (v["neoforge:conditions"].as_array().into_iter().flatten()).all(|c| pass(c, loaded))
+    ["neoforge:conditions", "forge:conditions"]
+        .iter()
+        .flat_map(|key| v[key].as_array().into_iter().flatten())
+        .all(|c| pass(c, loaded))
 }
 
 /// A `weighted_selector` feature in 26.3's form (`config` unwrapped) as

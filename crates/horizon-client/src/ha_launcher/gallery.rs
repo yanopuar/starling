@@ -1,4 +1,5 @@
 //! Publish F2 PNGs through MediaStore; no broad storage access on Android 10+.
+use super::{tr, trf};
 use crate::ha_launcher::client::Result;
 use jni::{
     JNIEnv, JavaVM,
@@ -98,7 +99,11 @@ fn save_file(file: &Path, report: bool) -> std::result::Result<(), String> {
     });
     let Some(request) = request else {
         PERMISSION_PENDING.store(false, Ordering::Relaxed);
-        return Err("Android could not open file export".into());
+        return Err(tr(
+            "starling.launcher.gallery.export.could_not_open",
+            "Android could not open file export",
+        )
+        .into());
     };
     std::thread::Builder::new()
         .name("Screenshot gallery".into())
@@ -167,10 +172,11 @@ fn write(request: Request) -> Result<String> {
         while !permission(&mut env, request.activity.as_obj())? {
             if std::time::Instant::now() >= deadline {
                 PERMISSION_PENDING.store(false, Ordering::Relaxed);
-                return Err(
-                    "Allow storage access to export this file; the original remains in Horizon"
-                        .into(),
-                );
+                return Err(tr(
+                    "starling.launcher.gallery.export.allow_storage_access",
+                    "Allow storage access to export this file; the original remains in Horizon",
+                )
+                .into());
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
@@ -181,7 +187,12 @@ fn write(request: Request) -> Result<String> {
         .file
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or("Invalid screenshot name")?;
+        .ok_or_else(|| {
+            tr(
+                "starling.launcher.gallery.export.invalid_screenshot_name",
+                "Invalid screenshot name",
+            )
+        })?;
     let mut row = JObject::null();
     let mut reserved_legacy: Option<PathBuf> = None;
     let result = (|| -> Result<String> {
@@ -274,7 +285,11 @@ fn write(request: Request) -> Result<String> {
             )?
             .l()?;
         if row.is_null() {
-            return Err("MediaStore did not create an image".into());
+            return Err(tr(
+                "starling.launcher.gallery.export.mediastore_no_image",
+                "MediaStore did not create an image",
+            )
+            .into());
         }
         let mode = JObject::from(env.new_string("w")?);
         let fd = env
@@ -287,7 +302,11 @@ fn write(request: Request) -> Result<String> {
             .l()?;
         let raw = env.call_method(&fd, "detachFd", "()I", &[])?.i()?;
         if raw < 0 {
-            return Err("MediaStore did not provide a writable file".into());
+            return Err(tr(
+                "starling.launcher.gallery.export.mediastore_no_writable_file",
+                "MediaStore did not provide a writable file",
+            )
+            .into());
         }
         // detachFd transfers ownership to this File, including on copy failure.
         let mut output = unsafe { std::fs::File::from_raw_fd(raw) };
@@ -299,19 +318,19 @@ fn write(request: Request) -> Result<String> {
             pending(&mut env, &published, 0)?;
             env.call_method(request.resolver.as_obj(),"update","(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I",&[JValue::Object(&row),JValue::Object(&published),JValue::Object(&JObject::null()),JValue::Object(&JObject::null())])?;
         }
-        Ok(format!(
-            "{} saved to {}/HorizonAndroid/{name}",
-            if request.report {
-                "Performance report"
-            } else {
-                "Screenshot"
-            },
-            if request.report {
-                "Download"
-            } else {
-                "Pictures"
-            }
-        ))
+        Ok(if request.report {
+            trf(
+                "starling.launcher.gallery.export.report_saved",
+                "Performance report saved to Download/HorizonAndroid/%s",
+                &[&name],
+            )
+        } else {
+            trf(
+                "starling.launcher.gallery.export.screenshot_saved",
+                "Screenshot saved to Pictures/HorizonAndroid/%s",
+                &[&name],
+            )
+        })
     })();
     if result.is_err() && !row.is_null() {
         let _ = env.exception_clear();

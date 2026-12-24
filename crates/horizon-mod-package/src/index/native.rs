@@ -1,6 +1,12 @@
 //! Source-only native packages. Reading a package never executes its code.
 use super::Facts;
-use std::{collections::BTreeMap, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::SystemTime,
+};
 
 /// Where the prebuilt game (#589) is released: one `prebuilt-<commit>` prerelease per daily build
 /// of this fork's main (Diverges from upstream: horizon-rust/horizon has none).
@@ -66,6 +72,116 @@ impl Any {
             Any::Legacy(b) => b.for_build(),
         }
     }
+
+    /// The mod at `path` as a list of the folder needs it ([`Scan`]): its id, version and
+    /// what Compile sends, without decompressing or keeping its content (`assets/`,
+    /// `data/`). A native mod's content is nearly all of it (one of this pack's is 89 MB
+    /// expanded, 99k entries over 53 mods), and the Mods page asks for every mod in the
+    /// folder each time it opens, a switch flips or the compile entry refreshes: reading
+    /// each bundle whole there (three times over, once per caller) blocked the game
+    /// thread for seconds and churned hundreds of MB, which a phone kills. The answer
+    /// is remembered per version of the file (its length and modification time), so a
+    /// folder already scanned costs a stat per mod; a replaced file is scanned again.
+    /// Validation is [`Bundle::read`]'s (`Package::read_zip`: names, modes, executable
+    /// magic, entry and size limits) except that content entries are not expanded, so
+    /// a corrupt texture no longer makes the whole mod unreadable here; loading its
+    /// content still refuses it.
+    pub fn scan(path: &Path) -> Result<Arc<Scan>, String> {
+        let key = scan_key(path);
+        if let Some(key) = &key
+            && let Some(found) = SCANS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(key)
+                .cloned()
+        {
+            return found;
+        }
+        let found = scan(path).map(Arc::new);
+        if let Some(key) = key {
+            let mut scans = SCANS.lock().unwrap_or_else(|e| e.into_inner());
+            // A folder's worth is dozens; a long session copying mods in must not
+            // keep every version it ever saw.
+            if scans.len() >= 512 {
+                scans.clear();
+            }
+            scans.insert(key, found.clone());
+        }
+        found
+    }
+}
+
+/// A native mod as a folder listing needs it ([`Any::scan`]).
+pub struct Scan {
+    pub id: String,
+    pub version: String,
+    /// Horizon's flat package, not Starling's old bundle ([`legacy`]).
+    pub flat: bool,
+    /// What Starling's build service is sent for it ([`Any::for_build`]), made once
+    /// with the scan: the sources alone, a few MB over a whole folder.
+    pub for_build: Result<Arc<[u8]>, String>,
+}
+
+/// Each scanned file's answer by its path, length and modification time
+/// ([`Any::scan`]). A file edited in place inside the same second at the same
+/// length keeps its old answer until the game restarts; mods are replaced whole.
+static SCANS: Mutex<BTreeMap<(PathBuf, u64, SystemTime), Result<Arc<Scan>, String>>> =
+    Mutex::new(BTreeMap::new());
+
+fn scan_key(path: &Path) -> Option<(PathBuf, u64, SystemTime)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((path.to_owned(), metadata.len(), metadata.modified().ok()?))
+}
+
+fn scan(path: &Path) -> Result<Scan, String> {
+    if legacy::holds(path) {
+        // The old bundle's read already leaves its content behind.
+        let bundle = legacy::Bundle::read(path)?;
+        return Ok(Scan {
+            id: bundle.manifest.id.clone(),
+            version: bundle.manifest.version.clone(),
+            flat: false,
+            for_build: bundle.for_build().map(Arc::from),
+        });
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let package = crate::Package::read_zip(&mut zip)?;
+    if !package.is_native() {
+        return Err("not a native package".into());
+    }
+    // Only what `for_build` sends is expanded; the content stays in the archive.
+    let mut files = BTreeMap::new();
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
+        if name.starts_with("assets/") || name.starts_with("data/") {
+            continue;
+        }
+        let size = entry.size();
+        let mut bytes = Vec::new();
+        (&mut entry)
+            .take(size.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{name}: {e}"))?;
+        if bytes.len() as u64 != size {
+            return Err(format!("{name}: invalid expanded size"));
+        }
+        files.insert(name, bytes);
+    }
+    let bundle = Bundle {
+        manifest: package.manifest,
+        files,
+    };
+    Ok(Scan {
+        id: bundle.manifest.id.clone(),
+        version: bundle.manifest.version.clone(),
+        flat: true,
+        for_build: bundle.for_build().map(Arc::from),
+    })
 }
 
 /// A flat native mod and its checked, archive-relative files.
@@ -234,6 +350,49 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn a_scan_answers_as_the_whole_bundle_and_is_remembered_per_file_version() {
+        // The Mods page's listing (`Any::scan`): the same id, version and
+        // for-build bytes as reading the bundle whole, content and all, and a
+        // replaced file scanned again rather than answered from memory.
+        let path = std::env::temp_dir().join(format!("native-scan-{}.hmod", std::process::id()));
+        let write = |manifest: &str, extra: &[u8]| {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, bytes) in [
+                (crate::manifest::MANIFEST, manifest.as_bytes()),
+                ("Cargo.toml", b"[package]\nname='other'\n".as_slice()),
+                ("src/lib.rs", b"fn hook() {}".as_slice()),
+                ("assets/veinminer/big.bin", extra),
+            ] {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            zip.finish().unwrap();
+        };
+        write(&manifest(), &[7u8; 4096]);
+        let scanned = Any::scan(&path).unwrap();
+        let whole = Bundle::read(&path).unwrap();
+        assert_eq!(scanned.id, whole.manifest.id);
+        assert_eq!(scanned.version, whole.manifest.version);
+        assert!(scanned.flat);
+        assert_eq!(
+            scanned.for_build.as_deref().unwrap(),
+            whole.for_build().unwrap()
+        );
+        // The same version of the file: the remembered answer itself.
+        assert!(Arc::ptr_eq(&scanned, &Any::scan(&path).unwrap()));
+        // Replaced (another version, another length): scanned again.
+        write(&manifest().replace("0.3.0", "0.4.0-longer"), &[7u8; 8192]);
+        let replaced = Any::scan(&path).unwrap();
+        assert_eq!(replaced.version, "0.4.0-longer");
+        assert!(!Arc::ptr_eq(&scanned, &replaced));
+        // No `[native]` section: unreadable as a native mod, as the whole read says.
+        write(manifest().split("[native]").next().unwrap(), &[]);
+        assert!(Any::scan(&path).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

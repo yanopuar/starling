@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- values/folders.xml 的简体中文译文。 -->
+<resources>
+    <string name="open_folder_failed">没有文件管理器能打开该文件夹。请打开“文件”应用，并在其菜单中选择 Starling。</string>
+</resources>

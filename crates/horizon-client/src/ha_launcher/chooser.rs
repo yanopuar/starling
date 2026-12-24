@@ -3,6 +3,9 @@ use super::{
     Launcher,
     pages::{Action, button_rounded},
 };
+// This file is a submodule of `launcher`, so the launcher-wide text helpers
+// in `ha_launcher` are one level further up.
+use super::super::{LANGUAGES, language_code, tr, trf};
 use crate::ha_launcher::catalog::RendererMode;
 use crate::ha_launcher::client::android_display::DisplayOption;
 use crate::ha_launcher::client::ui_theme::{Face, Ui, color::with_alpha};
@@ -18,10 +21,11 @@ pub(super) enum Kind {
     InputHost,
     UiScale,
     ControlProfile,
+    Language,
 }
 pub(super) struct Chooser {
-    title: &'static str,
-    help: &'static str,
+    title: String,
+    help: String,
     device: Option<String>,
     choices: Vec<(String, String, Action, bool)>,
     /// Starling: a Delete at the right of a choice (a profile's), by its index.
@@ -34,9 +38,10 @@ impl Launcher {
         self.catalog.editing = None;
         let device = if matches!(kind, Kind::Renderer) {
             self.renderer.as_ref().map(|r| {
-                format!(
-                    "GPU: {} / {} {}",
-                    r.info.name, r.info.driver, r.info.driver_info
+                trf(
+                    "starling.launcher.chooser.gpu_info",
+                    "GPU: %s / %s %s",
+                    &[&r.info.name, &r.info.driver, &r.info.driver_info],
                 )
             })
         } else {
@@ -48,27 +53,41 @@ impl Launcher {
             Kind::Display(option) => {
                 let current = option.value(&c.game_settings(&self.home));
                 (
-                    option.name(),
-                    "Saved for the selected game instance.",
+                    option.name().to_owned(),
+                    tr(
+                        "starling.launcher.chooser.display.help",
+                        "Saved for the selected game instance.",
+                    ),
                     (0..=option.max())
-                        .map(|value| (
-                            option.choice_name(value).into(),
-                            String::new(),
-                            Action::ChooseDisplay(option, value),
-                            current == value,
-                        ))
+                        .map(|value| {
+                            (
+                                option.choice_name(value).into(),
+                                String::new(),
+                                Action::ChooseDisplay(option, value),
+                                current == value,
+                            )
+                        })
                         .collect(),
                 )
             }
             Kind::CacheBudget => (
-                "Reusable RAM cache",
-                "Decoded sounds (80%) and empty mesh buffers (20%). Recreated at the same quality. Smaller budgets can increase CPU work. Not total RAM/VRAM. Applies on next Play.",
+                tr(
+                    "starling.launcher.chooser.cache_budget.title",
+                    "Reusable RAM cache",
+                ),
+                tr(
+                    "starling.launcher.chooser.cache_budget.help",
+                    "Decoded sounds (80%) and empty mesh buffers (20%). Recreated at the same quality. Smaller budgets can increase CPU work. Not total RAM/VRAM. Applies on next Play.",
+                ),
                 [0, 16, 32, 64, 128, 256]
                     .into_iter()
                     .map(|mib| {
                         (
                             if mib == 0 {
-                                "Engine default (80 MiB)".into()
+                                tr(
+                                    "starling.launcher.chooser.cache_budget.engine_default",
+                                    "Engine default (80 MiB)",
+                                )
                             } else {
                                 format!("{mib} MiB")
                             },
@@ -80,15 +99,28 @@ impl Launcher {
                     .collect(),
             ),
             Kind::WorkerLimit => (
-                "Chunk worker limit",
-                "Ceiling for generation and meshing workers, not all app threads. Lower values can reduce CPU contention but slow loading. Applies on next Play.",
+                tr(
+                    "starling.launcher.chooser.worker_limit.title",
+                    "Chunk worker limit",
+                ),
+                tr(
+                    "starling.launcher.chooser.worker_limit.help",
+                    "Ceiling for generation and meshing workers, not all app threads. Lower values can reduce CPU contention but slow loading. Applies on next Play.",
+                ),
                 (0..=64u32)
                     .map(|limit| {
                         (
                             if limit == 0 {
-                                "No additional limit".into()
+                                tr(
+                                    "starling.launcher.chooser.worker_limit.no_limit",
+                                    "No additional limit",
+                                )
                             } else {
-                                format!("{limit} worker(s)")
+                                trf(
+                                    "starling.launcher.chooser.worker_limit.workers",
+                                    "%s worker(s)",
+                                    &[&limit],
+                                )
                             },
                             String::new(),
                             Action::ChooseWorkerLimit(limit),
@@ -98,14 +130,23 @@ impl Launcher {
                     .collect(),
             ),
             Kind::DisplayHz => (
-                "Display refresh rate",
-                "An Android display preference, not a game FPS cap. Unsupported rates may be ignored.",
+                tr(
+                    "starling.launcher.chooser.display_hz.title",
+                    "Display refresh rate",
+                ),
+                tr(
+                    "starling.launcher.chooser.display_hz.help",
+                    "An Android display preference, not a game FPS cap. Unsupported rates may be ignored.",
+                ),
                 crate::ha_launcher::device_preferences::DISPLAY_RATES
                     .into_iter()
                     .map(|hz| {
                         (
                             if hz == 0 {
-                                "System default".into()
+                                tr(
+                                    "starling.launcher.chooser.display_hz.system_default",
+                                    "System default",
+                                )
                             } else {
                                 format!("{hz} Hz")
                             },
@@ -124,32 +165,58 @@ impl Launcher {
                         (
                             format!("{percent}%"),
                             if percent == 100 {
-                                "Native resolution".into()
+                                tr(
+                                    "starling.launcher.chooser.render_scale.native",
+                                    "Native resolution",
+                                )
                             } else if percent > 100 {
-                                "Higher 3D rendering resolution".into()
+                                tr(
+                                    "starling.launcher.chooser.render_scale.higher",
+                                    "Higher 3D rendering resolution",
+                                )
                             } else {
-                                "Lower 3D rendering resolution".into()
+                                tr(
+                                    "starling.launcher.chooser.render_scale.lower",
+                                    "Lower 3D rendering resolution",
+                                )
                             },
-                            Action::ChooseRenderScale(crate::ha_launcher::display::RenderScale::new(percent)),
+                            Action::ChooseRenderScale(
+                                crate::ha_launcher::display::RenderScale::new(percent),
+                            ),
                             current == percent,
                         )
                     })
                     .collect();
                 choices.push((
-                    "Custom percentage...".into(),
-                    "Enter a value from 25 to 200".into(),
+                    tr(
+                        "starling.launcher.chooser.render_scale.custom",
+                        "Custom percentage...",
+                    ),
+                    tr(
+                        "starling.launcher.chooser.render_scale.custom_hint",
+                        "Enter a value from 25 to 200",
+                    ),
                     Action::Field("render_scale"),
                     false,
                 ));
                 (
-                    "Client resolution",
-                    "Small screens retain a usable menu size.",
+                    tr(
+                        "starling.launcher.chooser.render_scale.title",
+                        "Client resolution",
+                    ),
+                    tr(
+                        "starling.launcher.chooser.render_scale.help",
+                        "Small screens retain a usable menu size.",
+                    ),
                     choices,
                 )
             }
             Kind::InputHost => (
-                "Input mode",
-                "Mouse mode uses a physical keyboard. Touch mode keeps the Android keyboard.",
+                tr("starling.launcher.chooser.input.title", "Input mode"),
+                tr(
+                    "starling.launcher.chooser.input.help",
+                    "Mouse mode uses a physical keyboard. Touch mode keeps the Android keyboard.",
+                ),
                 crate::ha_launcher::catalog::InputHost::ALL
                     .into_iter()
                     .map(|mode| {
@@ -163,25 +230,45 @@ impl Launcher {
                     .collect(),
             ),
             Kind::Renderer => (
-                "Rendering mode",
-                "Uses the system GPU driver. Applies on the next game launch.",
+                tr("starling.launcher.chooser.renderer.title", "Rendering mode"),
+                tr(
+                    "starling.launcher.chooser.renderer.help",
+                    "Uses the system GPU driver. Applies on the next game launch.",
+                ),
                 vec![
                     (
-                        "OpenGL ES / experimental".into(),
-                        "For older GPUs. Requires ES 3.0+ and sufficient driver limits.".into(),
+                        tr(
+                            "starling.launcher.chooser.renderer.opengl",
+                            "OpenGL ES / experimental",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.renderer.opengl_desc",
+                            "For older GPUs. Requires ES 3.0+ and sufficient driver limits.",
+                        ),
                         Action::ChooseRenderer(RendererMode::OpenGl),
                         c.renderer == RendererMode::OpenGl,
                     ),
                     (
-                        "Vulkan / GPU batching".into(),
-                        "Optimized Vulkan pipeline with per-page draw batching and high-throughput chunk streaming.".into(),
+                        tr(
+                            "starling.launcher.chooser.renderer.vulkan_batching",
+                            "Vulkan / GPU batching",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.renderer.vulkan_batching_desc",
+                            "Optimized Vulkan pipeline with per-page draw batching and high-throughput chunk streaming.",
+                        ),
                         Action::ChooseRenderer(RendererMode::Vulkan),
                         c.renderer == RendererMode::Vulkan,
                     ),
                     (
-                        "Vulkan / compatibility".into(),
-                        "Standard Vulkan rendering path with direct per-section draws."
-                            .into(),
+                        tr(
+                            "starling.launcher.chooser.renderer.vulkan_compat",
+                            "Vulkan / compatibility",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.renderer.vulkan_compat_desc",
+                            "Standard Vulkan rendering path with direct per-section draws.",
+                        ),
                         Action::ChooseRenderer(RendererMode::VulkanCompatibility),
                         c.renderer == RendererMode::VulkanCompatibility,
                     ),
@@ -216,11 +303,21 @@ impl Launcher {
                     .map(|id| {
                         (
                             // As the Play page counts them: Profile 1 is the game folder (0).
-                            format!("Profile {}", id + 1),
+                            trf(
+                                "starling.launcher.chooser.profile.name",
+                                "Profile %s",
+                                &[&(id + 1)],
+                            ),
                             if id == 0 {
-                                "Default profile".into()
+                                tr(
+                                    "starling.launcher.chooser.profile.default",
+                                    "Default profile",
+                                )
                             } else {
-                                "Separate saves, mods and packs".into()
+                                tr(
+                                    "starling.launcher.chooser.profile.separate",
+                                    "Separate saves, mods and packs",
+                                )
                             },
                             Action::ChooseProfile(id),
                             id == c.profile,
@@ -229,41 +326,93 @@ impl Launcher {
                     .collect();
                 if let Some(id) = next {
                     choices.push((
-                        "Create profile".into(),
-                        format!("Create Profile {}", id + 1),
+                        tr("starling.launcher.chooser.profile.create", "Create profile"),
+                        trf(
+                            "starling.launcher.chooser.profile.create_named",
+                            "Create Profile %s",
+                            &[&(id + 1)],
+                        ),
                         Action::ChooseProfile(id),
                         false,
                     ));
                 }
                 (
-                    "Choose profile",
-                    "Each profile keeps its own game settings and saves.",
+                    tr("starling.launcher.chooser.profile.title", "Choose profile"),
+                    tr(
+                        "starling.launcher.chooser.profile.help",
+                        "Each profile keeps its own game settings and saves.",
+                    ),
                     choices,
                 )
             }
             Kind::UiScale => (
-                "Launcher UI scale",
-                "Adapts the launcher to your phone's DPI. Increase or decrease if touch controls and text feel too small or too large.",
-                [
+                tr(
+                    "starling.launcher.chooser.ui_scale.title",
+                    "Launcher UI scale",
+                ),
+                tr(
+                    "starling.launcher.chooser.ui_scale.help",
+                    "Adapts the launcher to your phone's DPI. Increase or decrease if touch controls and text feel too small or too large.",
+                ),
+                vec![
                     (
                         0u32,
-                        "Auto (Phone DPI)",
-                        "Automatically matches your display's DPI density",
+                        tr(
+                            "starling.launcher.chooser.ui_scale.auto",
+                            "Auto (Phone DPI)",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.ui_scale.auto_desc",
+                            "Automatically matches your display's DPI density",
+                        ),
                     ),
-                    (85, "85% (Compact)", "Fits more rows on screen"),
-                    (100, "100% (Default DPI)", "Standard phone DPI scaling"),
-                    (115, "115% (Large)", "Larger buttons, cards and text"),
+                    (
+                        85,
+                        tr(
+                            "starling.launcher.chooser.ui_scale.compact",
+                            "85% (Compact)",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.ui_scale.compact_desc",
+                            "Fits more rows on screen",
+                        ),
+                    ),
+                    (
+                        100,
+                        tr(
+                            "starling.launcher.chooser.ui_scale.default",
+                            "100% (Default DPI)",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.ui_scale.default_desc",
+                            "Standard phone DPI scaling",
+                        ),
+                    ),
+                    (
+                        115,
+                        tr("starling.launcher.chooser.ui_scale.large", "115% (Large)"),
+                        tr(
+                            "starling.launcher.chooser.ui_scale.large_desc",
+                            "Larger buttons, cards and text",
+                        ),
+                    ),
                     (
                         130,
-                        "130% (Extra Large)",
-                        "Maximum touch comfort on high-DPI phones",
+                        tr(
+                            "starling.launcher.chooser.ui_scale.extra_large",
+                            "130% (Extra Large)",
+                        ),
+                        tr(
+                            "starling.launcher.chooser.ui_scale.extra_large_desc",
+                            "Maximum touch comfort on high-DPI phones",
+                        ),
                     ),
                 ]
                 .into_iter()
                 .map(|(pct, title, desc)| {
                     (
-                        title.into(),
-                        desc.into(),
+                        title,
+                        desc,
                         Action::ChooseUiScale(pct),
                         c.ui_scale_percent == pct,
                     )
@@ -276,7 +425,8 @@ impl Launcher {
                     &game_home.join("horizon-touch.json"),
                 );
                 let style = touch.control_style;
-                let presets = crate::ha_launcher::client::touch::Settings::list_presets(&game_home, style);
+                let presets =
+                    crate::ha_launcher::client::touch::Settings::list_presets(&game_home, style);
                 let choices = presets
                     .into_iter()
                     .enumerate()
@@ -284,7 +434,14 @@ impl Launcher {
                         let active = touch.preset_id.eq_ignore_ascii_case(&meta.id);
                         let mut title = meta.name.clone();
                         if meta.is_default {
-                            title.push_str("  [Protected Default]");
+                            title = format!(
+                                "{}  {}",
+                                title,
+                                tr(
+                                    "starling.launcher.chooser.control.protected_default",
+                                    "[Protected Default]"
+                                )
+                            );
                         }
                         let sub = format!(
                             "{}  •  controls/{}/{}.json",
@@ -297,19 +454,65 @@ impl Launcher {
                     .collect();
                 (
                     match style {
-                        crate::ha_launcher::client::touch::ControlStyle::Mcpe => "MCPE Control Presets",
-                        crate::ha_launcher::client::touch::ControlStyle::GoyControl => {
-                            "GoyControl Control Presets"
-                        }
+                        crate::ha_launcher::client::touch::ControlStyle::Mcpe => tr(
+                            "starling.launcher.chooser.control.mcpe_title",
+                            "MCPE Control Presets",
+                        ),
+                        crate::ha_launcher::client::touch::ControlStyle::GoyControl => tr(
+                            "starling.launcher.chooser.control.goy_title",
+                            "GoyControl Control Presets",
+                        ),
                     },
                     match style {
-                        crate::ha_launcher::client::touch::ControlStyle::Mcpe => {
-                            "Independent MCPE presets stored in controls/mcpe/. Default is protected."
-                        }
-                        crate::ha_launcher::client::touch::ControlStyle::GoyControl => {
-                            "Independent GoyControl presets stored in controls/goycontrol/. Default is protected."
-                        }
+                        crate::ha_launcher::client::touch::ControlStyle::Mcpe => tr(
+                            "starling.launcher.chooser.control.mcpe_help",
+                            "Independent MCPE presets stored in controls/mcpe/. Default is protected.",
+                        ),
+                        crate::ha_launcher::client::touch::ControlStyle::GoyControl => tr(
+                            "starling.launcher.chooser.control.goy_help",
+                            "Independent GoyControl presets stored in controls/goycontrol/. Default is protected.",
+                        ),
                     },
+                    choices,
+                )
+            }
+            Kind::Language => {
+                let current = language_code();
+                let mut choices: Vec<_> = LANGUAGES
+                    .iter()
+                    .map(|(code, name)| {
+                        (
+                            (*name).to_owned(),
+                            (*code).to_owned(),
+                            Action::ChooseLanguage(*code),
+                            current == *code,
+                        )
+                    })
+                    .collect();
+                if !LANGUAGES.iter().any(|(code, _)| *code == current) {
+                    // A language the game offered that is not compiled in here:
+                    // shown first as the current one. Its code is a runtime
+                    // string, not a &'static str ChooseLanguage can carry, so
+                    // tapping it only dismisses the chooser.
+                    choices.insert(
+                        0,
+                        (
+                            current.clone(),
+                            tr(
+                                "starling.launcher.chooser.language.current",
+                                "Current language",
+                            ),
+                            Action::Dismiss,
+                            true,
+                        ),
+                    );
+                }
+                (
+                    tr("starling.launcher.chooser.language.title", "Language"),
+                    tr(
+                        "starling.launcher.chooser.language.help",
+                        "Applies to the launcher and the game.",
+                    ),
                     choices,
                 )
             }
@@ -327,17 +530,28 @@ impl Launcher {
 impl Chooser {
     pub(super) fn confirm_delete(name: String) -> Self {
         Self {
-            title: "Remove add-on?",
-            help: "Deletes only the selected file from this profile. This cannot be undone.",
+            title: tr(
+                "starling.launcher.chooser.remove_addon.title",
+                "Remove add-on?",
+            ),
+            help: tr(
+                "starling.launcher.chooser.remove_addon.help",
+                "Deletes only the selected file from this profile. This cannot be undone.",
+            ),
             device: Some(name),
             choices: vec![
                 (
-                    "Remove".into(),
+                    tr("starling.launcher.common.remove", "Remove"),
                     String::new(),
                     Action::ConfirmDeleteLocal,
                     false,
                 ),
-                ("Cancel".into(), String::new(), Action::Dismiss, true),
+                (
+                    tr("starling.launcher.common.cancel", "Cancel"),
+                    String::new(),
+                    Action::Dismiss,
+                    true,
+                ),
             ],
             deletes: Vec::new(),
             scroll: 0.0,
@@ -347,19 +561,36 @@ impl Chooser {
     /// Cancel goes back to the profiles.
     pub(super) fn confirm_delete_profile(id: u32) -> Self {
         Self {
-            title: "Delete profile?",
-            help: "Deletes its worlds, mods, packs and settings. This cannot be undone.",
-            device: Some(format!("Profile {}", id + 1)),
+            title: tr(
+                "starling.launcher.chooser.delete_profile.title",
+                "Delete profile?",
+            ),
+            help: tr(
+                "starling.launcher.chooser.delete_profile.help",
+                "Deletes its worlds, mods, packs and settings. This cannot be undone.",
+            ),
+            device: Some(trf(
+                "starling.launcher.chooser.profile.name",
+                "Profile %s",
+                &[&(id + 1)],
+            )),
             choices: vec![
                 (
-                    "Delete".into(),
-                    format!("Delete Profile {} for good", id + 1),
+                    tr("starling.launcher.common.delete", "Delete"),
+                    trf(
+                        "starling.launcher.chooser.delete_profile.delete_named",
+                        "Delete Profile %s for good",
+                        &[&(id + 1)],
+                    ),
                     Action::ConfirmDeleteProfile(id),
                     false,
                 ),
                 (
-                    "Cancel".into(),
-                    "Back to the profiles".into(),
+                    tr("starling.launcher.common.cancel", "Cancel"),
+                    tr(
+                        "starling.launcher.chooser.delete_profile.back",
+                        "Back to the profiles",
+                    ),
                     Action::Profile,
                     true,
                 ),
@@ -404,7 +635,7 @@ impl Chooser {
             32.0,
             32.0 + slide,
             theme.text_primary,
-            self.title,
+            &self.title,
         );
         ui.text(
             Face::Regular,
@@ -412,7 +643,7 @@ impl Chooser {
             32.0,
             74.0 + slide,
             theme.text_muted,
-            self.help,
+            &self.help,
         );
         if let Some(device) = &self.device {
             ui.hint_line(32.0, 100.0 + slide, w - 64.0, device, theme.accent);
@@ -494,7 +725,13 @@ impl Chooser {
                 let r = [w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
                 ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
                 ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
-                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "Delete");
+                ui.centered_fit(
+                    Face::Medium,
+                    14.0,
+                    r,
+                    theme.danger,
+                    &tr("starling.launcher.common.delete", "Delete"),
+                );
                 if let Some(c) = ui.clip_rect(r) {
                     targets.push((c, delete));
                 }
@@ -505,7 +742,7 @@ impl Chooser {
             ui,
             targets,
             [32.0, h - 74.0, 160.0, 44.0],
-            "Cancel",
+            &tr("starling.launcher.common.cancel", "Cancel"),
             Action::Dismiss,
             false,
             10.0,

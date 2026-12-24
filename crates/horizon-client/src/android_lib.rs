@@ -126,6 +126,21 @@ extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onStorage(
     }
 }
 
+/// `StarlingActivity.onSystemLocale`, called on the UI thread before the game's thread starts.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onSystemLocale(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    tag: jni::objects::JString,
+) {
+    if tag.is_null() {
+        return;
+    }
+    if let Ok(tag) = env.get_string(&tag) {
+        horizon_client::android::set_system_locale(String::from(tag));
+    }
+}
+
 /// `StarlingActivity.nativeDocumentResult`: the launcher's file picker answered (request 4101).
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_nativeDocumentResult(

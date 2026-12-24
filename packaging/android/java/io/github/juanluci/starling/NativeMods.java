@@ -67,8 +67,7 @@ final class NativeMods {
             // None counted.
         }
         if (count >= TRIES) {
-            setAside(dir, "The build with native mods closed twice before it showed, so "
-                    + "Starling started without it.");
+            setAside(dir, context.getString(R.string.native_mods_set_aside_closed));
             return null;
         }
         write(starts, Integer.toString(count + 1));
@@ -134,8 +133,8 @@ final class NativeMods {
 
     /** The build could not be loaded: set aside, saying why. */
     static void failed(Context context, String why) {
-        setAside(dir(context), "The build with native mods could not be loaded (" + why
-                + "), so Starling started without it.");
+        setAside(dir(context),
+                context.getString(R.string.native_mods_set_aside_load_failed, why));
     }
 
     /**

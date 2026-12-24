@@ -8,6 +8,7 @@
 //! Installing copies the carried-over folder mod into `horizon-mods/<mod id>/` beside
 //! `options.txt` and turns it on in `horizon-mods.txt`, where the game's Options > Mods reads it.
 use super::{FileRef, Kind, Project, Source, Support, Version, installed::Entry, pick};
+use crate::ha_launcher::{tr, trf};
 use horizon_port_pack::check::{self, Check, Verdict};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,7 +66,12 @@ pub fn check_file(
     file: &FileRef,
     progress: &dyn Fn(f32),
 ) -> Result<Check, String> {
-    let dir = checked_dir(home, file).ok_or("Its source gives no checksum.")?;
+    let dir = checked_dir(home, file).ok_or_else(|| {
+        tr(
+            "starling.launcher.mods.java.source_gives_no_checksum",
+            "Its source gives no checksum.",
+        )
+    })?;
     if let Some(c) = read_check(&dir) {
         return Ok(c);
     }
@@ -99,10 +105,15 @@ pub fn check_project(
     let version = pick(Kind::Mod, &versions, everything)
         .cloned()
         .ok_or_else(|| match versions.iter().find_map(|v| v.blocked.clone()) {
-            Some(why) => format!("{} can't be downloaded from here: {why}", project.title),
-            None => format!(
-                "{} has no Fabric, NeoForge or Forge version Horizon can port.",
-                project.title
+            Some(why) => trf(
+                "starling.launcher.mods.java.cant_download_from_here",
+                "%s can't be downloaded from here: %s",
+                &[&project.title, &why],
+            ),
+            None => trf(
+                "starling.launcher.mods.java.no_portable_version",
+                "%s has no Fabric, NeoForge or Forge version Horizon can port.",
+                &[&project.title],
             ),
         })?;
     let file = version.file().expect("pick keeps versions with a file");
@@ -201,12 +212,20 @@ impl Job<'_> {
             return Ok(());
         }
         let (version, check) = check_project(home, source, project, everything, &|f| {
-            progress(&format!("Checking {}", project.title), f)
+            progress(
+                &trf(
+                    "starling.launcher.mods.java.checking",
+                    "Checking %s",
+                    &[&project.title],
+                ),
+                f,
+            )
         })?;
         if check.verdict == Verdict::No {
-            return Err(format!(
-                "{} doesn't run in Horizon: {}",
-                project.title, check.summary
+            return Err(trf(
+                "starling.launcher.mods.installed.doesnt_run_in_horizon",
+                "%s doesn't run in Horizon: %s",
+                &[&project.title, &check.summary],
             ));
         }
         let mut skipped = check.skipped.clone();
@@ -220,7 +239,11 @@ impl Job<'_> {
             match self.add(&needed, true, depth + 1, done) {
                 Ok(()) => {}
                 Err(_) if dependency => {}
-                Err(why) => skipped.push(format!("needs {}: {why}", needed.title)),
+                Err(why) => skipped.push(trf(
+                    "starling.launcher.mods.java.skipped_needs",
+                    "needs %s: %s",
+                    &[&needed.title, &why],
+                )),
             }
         }
         let file = version.file().expect("pick keeps versions with a file");
@@ -235,19 +258,29 @@ impl Job<'_> {
                 && !ours(e)
                 && (e.file == relative || e.namespaces.iter().any(|n| check.namespaces.contains(n)))
         }) {
-            return Err(format!(
-                "{} shares its id or namespace with {}, installed already: remove one first.",
-                project.title, other.title
+            return Err(trf(
+                "starling.launcher.mods.java.shares_id_or_namespace",
+                "%s shares its id or namespace with %s, installed already: remove one first.",
+                &[&project.title, &other.title],
             ));
         }
         let target = home.join(&relative);
         let old = installed.entries.iter().find(|e| ours(e)).cloned();
         if target.exists() && old.as_ref().is_none_or(|o| o.file != relative) {
-            return Err(format!(
-                "{relative} is already there and wasn't installed by the browser: move it away first."
+            return Err(trf(
+                "starling.launcher.mods.java.file_already_there_not_browser",
+                "%s is already there and wasn't installed by the browser: move it away first.",
+                &[&relative],
             ));
         }
-        progress(&format!("Installing {}", project.title), 1.);
+        progress(
+            &trf(
+                "starling.launcher.mods.java.installing",
+                "Installing %s",
+                &[&project.title],
+            ),
+            1.,
+        );
         let part = home.join(MODS_DIR).join(format!(".{}.part", check.mod_id));
         let _ = fs::remove_dir_all(&part);
         copy_dir(&carry, &part).inspect_err(|_| {
@@ -289,7 +322,11 @@ impl Job<'_> {
 /// Removes an installed mod's folder and turns it off.
 pub fn remove(home: &Path, entry: &Entry) -> Result<(), String> {
     let Some(id) = entry.file.strip_prefix("horizon-mods/") else {
-        return Err(format!("{} isn't in {MODS_DIR}/.", entry.file));
+        return Err(trf(
+            "starling.launcher.mods.java.not_in_mods_dir",
+            "%s isn't in %s/.",
+            &[&entry.file, &MODS_DIR],
+        ));
     };
     let id = id.strip_suffix(".jar").unwrap_or(id);
     let path = home.join(&entry.file);

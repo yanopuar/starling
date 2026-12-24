@@ -23,6 +23,7 @@ pub mod java;
 #[path = "browser/modrinth.rs"]
 pub mod modrinth;
 
+use super::{tr, trf};
 use serde::{Deserialize, Serialize};
 
 /// The Minecraft version Horizon plays. A version port updates it with the other `"26.3"` sites
@@ -53,13 +54,19 @@ impl Kind {
         Kind::DataPack,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Kind::Mod => "Mods",
-            Kind::ResourcePack => "Resource packs",
-            Kind::Modpack => "Modpacks",
-            Kind::Shader => "Shader packs",
-            Kind::DataPack => "Data packs",
+            Kind::Mod => tr("starling.launcher.catalog.page.mods", "Mods"),
+            Kind::ResourcePack => tr(
+                "starling.launcher.mods.kind.resource_packs",
+                "Resource packs",
+            ),
+            Kind::Modpack => tr("starling.launcher.mods.kind.modpacks", "Modpacks"),
+            Kind::Shader => tr(
+                "starling.launcher.shaders.kind.shader_packs",
+                "Shader packs",
+            ),
+            Kind::DataPack => tr("starling.launcher.mods.kind.data_packs", "Data packs"),
         }
     }
 
@@ -110,11 +117,11 @@ impl Support {
         !matches!(self, Support::No(_))
     }
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> String {
         match self {
-            Support::Works => "Works",
-            Support::Partial(_) => "Partly",
-            Support::No(_) => "Doesn't run",
+            Support::Works => tr("starling.launcher.mods.support.works", "Works"),
+            Support::Partial(_) => tr("starling.launcher.mods.support.partly", "Partly"),
+            Support::No(_) => tr("starling.launcher.mods.support.doesnt_run", "Doesn't run"),
         }
     }
 
@@ -272,10 +279,19 @@ pub trait Source: Send + Sync {
 }
 
 /// What the launcher says wherever CurseForge would be.
-pub const CURSEFORGE_SOON: &str = "CurseForge support is coming soon.";
+pub fn curseforge_soon() -> String {
+    tr(
+        "starling.launcher.mods.source.curseforge_soon",
+        "CurseForge support is coming soon.",
+    )
+}
 /// What another source answers for shader packs: Horizon's own are on its registry only.
-pub const SHADERS_ON_HORIZON: &str =
-    "Horizon's shader packs are on Horizon's registry: pick Horizon.";
+pub fn shaders_on_horizon() -> String {
+    tr(
+        "starling.launcher.shaders.source.on_horizon_registry",
+        "Horizon's shader packs are on Horizon's registry: pick Horizon.",
+    )
+}
 
 /// The sources this launcher uses: Modrinth and Horizon's registry. CurseForge support is coming
 /// soon: its API needs a paid key, so no search or install goes to it; `curseforge` is kept for
@@ -296,7 +312,11 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
         return match newest_release(game_versions)
             .filter(|_| !game_versions.iter().any(|v| v == GAME))
         {
-            Some(other) => Support::No(format!("Made for Horizon on {other}.")),
+            Some(other) => Support::No(trf(
+                "starling.launcher.mods.support.made_for_horizon_on",
+                "Made for Horizon on %s.",
+                &[&other],
+            )),
             None => Support::Works,
         };
     }
@@ -305,38 +325,65 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
             if game_versions.iter().any(|v| v == GAME) {
                 Support::Works
             } else if let Some(newest) = newest_release(game_versions) {
-                Support::Partial(format!(
-                    "Made for {newest}: it loads with vanilla's compatibility warning, and \
-                     what changed since may look wrong."
+                Support::Partial(trf(
+                    "starling.launcher.mods.support.resource_pack_made_for",
+                    "Made for %s: it loads with vanilla's compatibility warning, and what changed since may look wrong.",
+                    &[&newest],
                 ))
             } else {
-                Support::Partial("Lists no Minecraft version.".into())
+                Support::Partial(tr(
+                    "starling.launcher.mods.support.lists_no_version",
+                    "Lists no Minecraft version.",
+                ))
             }
         }
-        Kind::Modpack => {
-            Support::Partial("Horizon runs the mods it can port, from your own downloads.".into())
-        }
-        Kind::Shader => Support::No("Not one of Horizon's own shader packs.".into()),
+        Kind::Modpack => Support::Partial(tr(
+            "starling.launcher.mods.support.modpack_ported_mods",
+            "Horizon runs the mods it can port, from your own downloads.",
+        )),
+        Kind::Shader => Support::No(tr(
+            "starling.launcher.shaders.support.not_horizon_own",
+            "Not one of Horizon's own shader packs.",
+        )),
         Kind::DataPack => {
             let made_for = match newest_release(game_versions) {
                 _ if game_versions.iter().any(|v| v == GAME) => String::new(),
-                Some(newest) => format!("Made for {newest}: the game may refuse it. "),
-                None => "Lists no Minecraft version. ".into(),
+                Some(newest) => trf(
+                    "starling.launcher.mods.support.data_pack_made_for",
+                    "Made for %s: the game may refuse it. ",
+                    &[&newest],
+                ),
+                None => tr(
+                    "starling.launcher.mods.support.lists_no_version_space",
+                    "Lists no Minecraft version. ",
+                ),
             };
-            Support::Partial(format!("{made_for}{DATAPACK_SUPPORT}"))
+            Support::Partial(format!("{made_for}{}", datapack_support()))
         }
         Kind::Mod => {
             if !loaders.iter().any(|l| java::LOADERS.contains(&l.as_str())) {
-                Support::No("Not a Fabric, NeoForge or Forge mod.".into())
+                Support::No(tr(
+                    "starling.launcher.mods.support.not_java_loader_mod",
+                    "Not a Fabric, NeoForge or Forge mod.",
+                ))
             } else if !game_versions.iter().any(|v| portable_version(v)) {
-                let newest = newest_release(game_versions).unwrap_or("an unknown version");
-                Support::No(format!(
-                    "Made for {newest}: Horizon ports mods made for 1.21 and later."
+                let newest = match newest_release(game_versions) {
+                    Some(newest) => newest.to_owned(),
+                    None => tr(
+                        "starling.launcher.mods.support.unknown_version",
+                        "an unknown version",
+                    ),
+                };
+                Support::No(trf(
+                    "starling.launcher.mods.support.made_for_ports_from_1_21",
+                    "Made for %s: Horizon ports mods made for 1.21 and later.",
+                    &[&newest],
                 ))
             } else {
-                Support::Partial(
-                    "Not checked yet: the launcher reads its jar to say what of it ports.".into(),
-                )
+                Support::Partial(tr(
+                    "starling.launcher.mods.support.not_checked_yet",
+                    "Not checked yet: the launcher reads its jar to say what of it ports.",
+                ))
             }
         }
     }
@@ -344,9 +391,12 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
 
 /// What a data pack does in Horizon today, said before install; the install says it for the
 /// pack's own files (`crate::ha_launcher::datapacks::coverage`).
-pub const DATAPACK_SUPPORT: &str = "Horizon runs a data pack's functions, function tags, \
-     predicates and item modifiers; not yet its recipes, loot tables, advancements, other tags \
-     or worldgen.";
+pub fn datapack_support() -> String {
+    tr(
+        "starling.launcher.mods.support.data_pack_coverage",
+        "Horizon runs a data pack's functions, function tags, predicates and item modifiers; not yet its recipes, loot tables, advancements, other tags or worldgen.",
+    )
+}
 
 /// A Minecraft version whose mods port-pack carries over: 1.21 and later (the data folders
 /// took their current names in 1.21).

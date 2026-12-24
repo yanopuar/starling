@@ -2,6 +2,7 @@
 //! `horizon-appearance.json`; Starling's wears the choice each profile keeps in the instance
 //! (`own_skin`: `horizon-skins.json` and the PNGs of `skins/`), which its Skin Customization
 //! shows too.
+use super::tr;
 use std::path::Path;
 
 /// Keep `skin` (a picture of the wardrobe's library, or None for the profile's own) as the choice
@@ -10,10 +11,12 @@ pub fn wear(game: &Path, skin: Option<&Path>, slim: bool) -> Result<(), String> 
     use crate::ha_launcher::client::own_skin::{DIR, SkinChoice};
     let file = match skin {
         Some(path) => {
-            let id = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or("The wardrobe's skin has no name.")?;
+            let id = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+                tr(
+                    "starling.launcher.wardrobe.skin_has_no_name",
+                    "The wardrobe's skin has no name.",
+                )
+            })?;
             let name = format!("wardrobe-{id}");
             let dir = game.join(DIR);
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

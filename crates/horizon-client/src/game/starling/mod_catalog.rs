@@ -21,11 +21,56 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use winit::event::{Touch, TouchPhase};
 
-const SHELVES: [(Shelf, &str); 3] = [
-    (Shelf::Mods, "Mods"),
-    (Shelf::ResourcePacks, "Resource packs"),
-    (Shelf::ShaderPacks, "Shader packs"),
+/// The shelves, by translation key and the English it holds.
+const SHELVES: [(Shelf, &str, &str); 3] = [
+    (Shelf::Mods, "starling.launcher.catalog.shelf.mods", "Mods"),
+    (
+        Shelf::ResourcePacks,
+        "starling.launcher.catalog.shelf.resource_packs",
+        "Resource packs",
+    ),
+    (
+        Shelf::ShaderPacks,
+        "starling.launcher.catalog.shelf.shader_packs",
+        "Shader packs",
+    ),
 ];
+/// Visible text through the game's language table (`starling.launcher.*` keys): the translation,
+/// or `fallback` (the English the key holds) where a language has none.
+fn tr(key: &str, fallback: &str) -> String {
+    horizon_client::lang::get_or(key, fallback)
+}
+
+/// [`tr`] with `%s` arguments in order: a whole sentence in the table, never half-sentences
+/// joined around a value. The fallback reads the same `%s` places.
+fn trf(key: &str, fallback: &str, args: &[&dyn std::fmt::Display]) -> String {
+    if horizon_client::lang::has(key) {
+        return horizon_client::lang::tr(key, args);
+    }
+    let mut out = String::with_capacity(fallback.len());
+    let mut rest = fallback;
+    let mut next = 0;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 1..];
+        if let Some(tail) = tail.strip_prefix('%') {
+            out.push('%');
+            rest = tail;
+        } else if let Some(tail) = tail.strip_prefix('s') {
+            if let Some(arg) = args.get(next) {
+                out.push_str(&arg.to_string());
+            }
+            next += 1;
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 // In UI units: a landscape phone's short side is 700 of them (`density`), about 0.1 mm each. The
 // system's smallest finger target, 48 dp, is about 78 of them.
 const MARGIN: f32 = 16.0;
@@ -193,12 +238,26 @@ fn button(
 /// What to do next, after an install.
 fn done_notice(done: Done, title: &str) -> String {
     match done {
-        Done::NativeMod => {
-            format!("{title} is in. Close this and press Compile on its row to play with it.")
-        }
-        Done::ContentMod => format!("{title} is in. It loads the next time you start the game."),
-        Done::ResourcePack => format!("{title} is in. Turn it on in Options > Resource Packs."),
-        Done::ShaderPack => format!("{title} is in. Choose it on the Shader Packs page."),
+        Done::NativeMod => trf(
+            "starling.launcher.catalog.done.native",
+            "%s is in. Close this and press Compile on its row to play with it.",
+            &[&title],
+        ),
+        Done::ContentMod => trf(
+            "starling.launcher.catalog.done.content",
+            "%s is in. It loads the next time you start the game.",
+            &[&title],
+        ),
+        Done::ResourcePack => trf(
+            "starling.launcher.catalog.done.resource_pack",
+            "%s is in. Turn it on in Options > Resource Packs.",
+            &[&title],
+        ),
+        Done::ShaderPack => trf(
+            "starling.launcher.catalog.done.shader_pack",
+            "%s is in. Choose it on the Shader Packs page.",
+            &[&title],
+        ),
     }
 }
 
@@ -210,14 +269,28 @@ fn content_h(rows: usize) -> f32 {
 /// What the last line says while a page is on its way.
 fn loading_line(shelf: Shelf, first: bool) -> String {
     let what = match shelf {
-        Shelf::Mods => "mods",
-        Shelf::ResourcePacks => "resource packs",
-        Shelf::ShaderPacks => "shader packs",
+        Shelf::Mods => tr("starling.launcher.catalog.loading.mods", "mods"),
+        Shelf::ResourcePacks => tr(
+            "starling.launcher.catalog.loading.resource_packs",
+            "resource packs",
+        ),
+        Shelf::ShaderPacks => tr(
+            "starling.launcher.catalog.loading.shader_packs",
+            "shader packs",
+        ),
     };
     if first {
-        format!("Loading {what}...")
+        trf(
+            "starling.launcher.catalog.loading.first",
+            "Loading %s...",
+            &[&what],
+        )
     } else {
-        format!("Loading more {what}...")
+        trf(
+            "starling.launcher.catalog.loading.more",
+            "Loading more %s...",
+            &[&what],
+        )
     }
 }
 
@@ -251,7 +324,11 @@ fn draw_confirm(ui: &mut Ui<'_>, title: &str, drawn: &mut Vec<([f32; 4], Act)>) 
         Face::Semibold,
         TITLE_TEXT,
         inner,
-        &format!("Remove {title}?"),
+        &trf(
+            "starling.launcher.catalog.remove.confirm_title",
+            "Remove %s?",
+            &[&title],
+        ),
     );
     ui.text(
         Face::Semibold,
@@ -261,9 +338,12 @@ fn draw_confirm(ui: &mut Ui<'_>, title: &str, drawn: &mut Vec<([f32; 4], Act)>) 
         color::text(),
         &head,
     );
-    let body = "This deletes its file from your game folder. You can install it again from here.";
+    let body = tr(
+        "starling.launcher.catalog.remove.confirm_body",
+        "This deletes its file from your game folder. You can install it again from here.",
+    );
     let mut y = panel[1] + 70.0;
-    for line in fitted_lines(ui, Face::Regular, BODY_TEXT, inner, 3, body) {
+    for line in fitted_lines(ui, Face::Regular, BODY_TEXT, inner, 3, &body) {
         ui.text(
             Face::Regular,
             BODY_TEXT,
@@ -295,28 +375,58 @@ fn draw_confirm(ui: &mut Ui<'_>, title: &str, drawn: &mut Vec<([f32; 4], Act)>) 
         10.0,
         color::DANGER,
     );
-    label(ui, remove, color::text(), "Remove");
+    label(
+        ui,
+        remove,
+        color::text(),
+        &tr("starling.launcher.catalog.remove.button", "Remove"),
+    );
     drawn.push((remove, Act::ConfirmRemove));
-    plate(ui, cancel, "Cancel", false);
+    plate(
+        ui,
+        cancel,
+        &tr("starling.launcher.catalog.cancel", "Cancel"),
+        false,
+    );
     drawn.push((cancel, Act::CancelRemove));
 }
 
 /// A search that failed: the log has what it said, the screen one plain sentence.
 fn search_failed(raw: &str) -> String {
     log::warn!("Horizon: the catalog's search failed: {raw}");
-    list::friendly(raw, "The list didn't load. Try again.")
+    list::friendly(
+        raw,
+        &tr(
+            "starling.launcher.catalog.error.search_failed",
+            "The list didn't load. Try again.",
+        ),
+    )
 }
 
 /// An install that failed, the same way.
 fn install_failed(title: &str, raw: &str) -> String {
     log::warn!("Horizon: the catalog could not install {title}: {raw}");
-    list::friendly(raw, &format!("Couldn't install {title}. Try again."))
+    list::friendly(
+        raw,
+        &trf(
+            "starling.launcher.catalog.error.install_failed",
+            "Couldn't install %s. Try again.",
+            &[&title],
+        ),
+    )
 }
 
 /// A removal that failed, the same way.
 fn remove_failed(title: &str, raw: &str) -> String {
     log::warn!("Horizon: the catalog could not remove {title}: {raw}");
-    list::friendly(raw, &format!("Couldn't remove {title}. Try again."))
+    list::friendly(
+        raw,
+        &trf(
+            "starling.launcher.catalog.error.remove_failed",
+            "Couldn't remove %s. Try again.",
+            &[&title],
+        ),
+    )
 }
 
 /// The rows that show and the list's last line, under what's above and below them.
@@ -338,7 +448,11 @@ fn draw_list(
         let row = ROW_H - ROW_GAP;
         ui.rounded(MARGIN, y, row_w, row, 12.0, color::raised());
         let title = if starling_catalog::is_native_mod(project) {
-            format!("{} (native mod)", project.title)
+            trf(
+                "starling.launcher.catalog.native_suffix",
+                "%s (native mod)",
+                &[&project.title],
+            )
         } else {
             project.title.clone()
         };
@@ -371,10 +485,20 @@ fn draw_list(
             ROW_BUTTON_H,
         ];
         if shared.installing.as_deref() == Some(project.title.as_str()) {
-            label(ui, rect, color::MUTED, "Installing");
+            label(
+                ui,
+                rect,
+                color::MUTED,
+                &tr("starling.launcher.catalog.installing", "Installing"),
+            );
         } else if card.installed.contains(&project.id) {
             let (state, remove) = installed_parts(rect);
-            label(ui, state, color::MUTED, "Installed");
+            label(
+                ui,
+                state,
+                color::MUTED,
+                &tr("starling.launcher.catalog.installed", "Installed"),
+            );
             ui.rounded(
                 remove[0],
                 remove[1],
@@ -383,12 +507,22 @@ fn draw_list(
                 10.0,
                 color::hover(),
             );
-            label(ui, remove, color::text(), "Remove");
+            label(
+                ui,
+                remove,
+                color::text(),
+                &tr("starling.launcher.catalog.remove.button", "Remove"),
+            );
             if let Some(part) = list::shown_part(remove, top, bottom) {
                 drawn.push((part, Act::Remove(i)));
             }
         } else {
-            plate(ui, rect, "Install", true);
+            plate(
+                ui,
+                rect,
+                &tr("starling.launcher.catalog.install", "Install"),
+                true,
+            );
             if let Some(part) = list::shown_part(rect, top, bottom) {
                 drawn.push((part, Act::Install(i)));
             }
@@ -402,8 +536,14 @@ fn draw_list(
     let (line, ink) = match shared.feed.tail() {
         Tail::Loading => (loading_line(card.shelf, rows.is_empty()), color::MUTED),
         Tail::More => (loading_line(card.shelf, false), color::MUTED),
-        Tail::End if rows.is_empty() => ("Nothing found.".to_owned(), color::MUTED),
-        Tail::End => ("That's all of them.".to_owned(), color::MUTED),
+        Tail::End if rows.is_empty() => (
+            tr("starling.launcher.catalog.empty", "Nothing found."),
+            color::MUTED,
+        ),
+        Tail::End => (
+            tr("starling.launcher.catalog.end", "That's all of them."),
+            color::MUTED,
+        ),
         Tail::Failed(why) => (why.clone(), color::text()),
     };
     let lines = fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &line);
@@ -419,7 +559,12 @@ fn draw_list(
             ROW_BUTTON_W,
             ROW_BUTTON_H,
         ];
-        plate(ui, rect, "Try again", false);
+        plate(
+            ui,
+            rect,
+            &tr("starling.launcher.catalog.try_again", "Try again"),
+            false,
+        );
         if let Some(part) = list::shown_part(rect, top, bottom) {
             drawn.push((part, Act::Retry));
         }
@@ -435,12 +580,12 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
         MARGIN,
         8.0,
         color::text(),
-        "Catalog",
+        &tr("starling.launcher.catalog.title", "Catalog"),
     );
     button(
         ui,
         [edge - 130.0, 8.0, 130.0, 62.0],
-        "Close",
+        &tr("starling.launcher.catalog.close", "Close"),
         false,
         Act::Close,
         drawn,
@@ -449,12 +594,13 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
     const SHELF_Y: f32 = 78.0;
     const SHELF_H: f32 = 72.0;
     let mut x = MARGIN;
-    for (shelf, name) in SHELVES {
-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+    for (shelf, key, fallback) in SHELVES {
+        let name = tr(key, fallback);
+        let width = ui.measure(Face::Semibold, BUTTON_TEXT, &name) + 44.0;
         button(
             ui,
             [x, SHELF_Y, width, SHELF_H],
-            name,
+            &name,
             card.shelf == shelf,
             Act::Shelf(shelf),
             drawn,
@@ -481,16 +627,19 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
         );
     }
     let (typed, ink) = if card.query.is_empty() && !card.typing {
-        ("Search...", color::MUTED)
+        (
+            tr("starling.launcher.catalog.search_placeholder", "Search..."),
+            color::MUTED,
+        )
     } else {
-        (card.query.as_str(), color::text())
+        (card.query.clone(), color::text())
     };
     let typed = fitted(
         ui,
         Face::Regular,
         BODY_TEXT,
         search[2] - 32.0 - CLEAR_W,
-        typed,
+        &typed,
     );
     ui.text_line(
         Face::Regular,
@@ -512,7 +661,12 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
             CLEAR_W,
             search[3],
         ];
-        label(ui, clear, color::MUTED, "Clear");
+        label(
+            ui,
+            clear,
+            color::MUTED,
+            &tr("starling.launcher.catalog.clear", "Clear"),
+        );
         drawn.push((clear, Act::Clear));
     }
     drawn.push((search, Act::Search));
@@ -530,16 +684,22 @@ fn draw_foot(
     let mut right = edge;
     if card.shelf == Shelf::ResourcePacks {
         let name = if card.everything {
-            "Other game versions: On"
+            tr(
+                "starling.launcher.catalog.other_versions_on",
+                "Other game versions: On",
+            )
         } else {
-            "Other game versions: Off"
+            tr(
+                "starling.launcher.catalog.other_versions_off",
+                "Other game versions: Off",
+            )
         };
-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+        let width = ui.measure(Face::Semibold, BUTTON_TEXT, &name) + 44.0;
         right -= width;
         button(
             ui,
             [right, foot, width, 64.0],
-            name,
+            &name,
             card.everything,
             Act::Everything,
             drawn,
@@ -649,7 +809,13 @@ impl Game<'_> {
             .installing
             .is_some();
         if busy {
-            self.catalog.notice = Some(("Wait for the install to finish first.".to_owned(), true));
+            self.catalog.notice = Some((
+                tr(
+                    "starling.launcher.catalog.wait_install",
+                    "Wait for the install to finish first.",
+                ),
+                true,
+            ));
             return;
         }
         let title = project.title.clone();
@@ -657,7 +823,14 @@ impl Game<'_> {
             match starling_catalog::remove(&Self::game_dir(), &project) {
                 Ok(entry) => {
                     self.after_removal(&entry);
-                    (format!("{title} was removed."), false)
+                    (
+                        trf(
+                            "starling.launcher.catalog.removed",
+                            "%s was removed.",
+                            &[&title],
+                        ),
+                        false,
+                    )
                 }
                 Err(e) => (remove_failed(&title, &e), true),
             },
@@ -771,7 +944,11 @@ impl Game<'_> {
                 .feed
                 .answer(
                     ask,
-                    Err(search_failed(&format!("The search didn't start: {e}"))),
+                    Err(search_failed(&trf(
+                        "starling.launcher.catalog.error.search_not_started",
+                        "The search didn't start: %s",
+                        &[&e],
+                    ))),
                 );
         }
     }
@@ -898,7 +1075,13 @@ impl Game<'_> {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     starling_catalog::install(&project, everything, &home, &progress)
                 }))
-                .unwrap_or_else(|_| Err(format!("Installing {} stopped.", project.title)));
+                .unwrap_or_else(|_| {
+                    Err(trf(
+                        "starling.launcher.catalog.error.install_stopped",
+                        "Installing %s stopped.",
+                        &[&project.title],
+                    ))
+                });
                 let mut s = worker.lock().unwrap_or_else(PoisonError::into_inner);
                 s.installing = None;
                 s.finished = Some((project.title, result));
@@ -906,7 +1089,11 @@ impl Game<'_> {
         if let Err(e) = started {
             let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
             s.installing = None;
-            let why = format!("Installing {title} didn't start: {e}");
+            let why = trf(
+                "starling.launcher.catalog.error.install_not_started",
+                "Installing %s didn't start: %s",
+                &[&title, &e],
+            );
             s.finished = Some((title, Err(why)));
         }
     }

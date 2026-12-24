@@ -1,4 +1,5 @@
 //! Android system input and platform services, called from the Rust client.
+use super::tr;
 use crate::ha_launcher::client::osk::Output;
 use jni::{
     JNIEnv, JavaVM,
@@ -561,11 +562,19 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
             && u.fragment().is_none()
     });
     if !fixed && !authorize && !verification {
-        return Err("Unexpected Microsoft sign-in URL.".into());
+        return Err(tr(
+            "starling.launcher.settings.account.unexpected_microsoft_url",
+            "Unexpected Microsoft sign-in URL.",
+        ));
     }
     crate::ha_launcher::APP.with(|slot| {
         let app = slot.borrow();
-        let app = app.as_ref().ok_or("Android activity unavailable")?;
+        let app = app.as_ref().ok_or_else(|| {
+            tr(
+                "starling.launcher.settings.platform.android_activity_unavailable",
+                "Android activity unavailable",
+            )
+        })?;
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|e| e.to_string())?;
         let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
         env.with_local_frame(16, |env| -> jni::errors::Result<()> {

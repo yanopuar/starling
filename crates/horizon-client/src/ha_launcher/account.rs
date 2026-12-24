@@ -3,6 +3,7 @@
 //! game's own account screen shows, their secrets sealed by the Android Keystore, the sign-in kept
 //! in the foreground while the player is in the browser. The game renews the session itself when it
 //! starts, so the launcher hands it no session file.
+use super::{tr, trf};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -109,11 +110,16 @@ impl SignIn {
                 verification_uri: link,
             }),
             State::SignedIn(account) => SignInState::Done(Ok(account)),
-            State::OfflineProfile(name) => {
-                SignInState::Done(Err(format!("Playing offline as {name}")))
-            }
+            State::OfflineProfile(name) => SignInState::Done(Err(trf(
+                "starling.launcher.account.playing_offline_as",
+                "Playing offline as %s",
+                &[&name],
+            ))),
             State::Failed(reason) => SignInState::Done(Err(crate::lang::get(&reason))),
-            State::Offline => SignInState::Done(Err("Signed out".into())),
+            State::Offline => SignInState::Done(Err(tr(
+                "starling.launcher.account.signed_out",
+                "Signed out",
+            ))),
             State::Starting | State::Resuming | State::Progress(_) => SignInState::Starting,
         }
     }

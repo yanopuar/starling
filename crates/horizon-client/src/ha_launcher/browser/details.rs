@@ -2,6 +2,7 @@
 //! authors) and the search's filters (categories, loader, game version, environment, sort), with
 //! the lists of values each source offers for them. Data only: `mods_page` draws it.
 use super::{GAME, Kind};
+use crate::ha_launcher::{tr, trf};
 use serde_json::Value;
 
 /// How results are ordered.
@@ -23,13 +24,13 @@ impl Sort {
         Sort::Newest,
         Sort::Updated,
     ];
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Sort::Relevance => "Relevance",
-            Sort::Downloads => "Downloads",
-            Sort::Follows => "Follows",
-            Sort::Newest => "Newest",
-            Sort::Updated => "Updated",
+            Sort::Relevance => tr("starling.launcher.mods.sort.relevance", "Relevance"),
+            Sort::Downloads => tr("starling.launcher.mods.sort.downloads", "Downloads"),
+            Sort::Follows => tr("starling.launcher.mods.sort.follows", "Follows"),
+            Sort::Newest => tr("starling.launcher.mods.sort.newest", "Newest"),
+            Sort::Updated => tr("starling.launcher.mods.sort.updated", "Updated"),
         }
     }
     /// Modrinth's `index`.
@@ -62,10 +63,10 @@ pub enum Environment {
 
 impl Environment {
     pub const ALL: [Environment; 2] = [Environment::Client, Environment::Server];
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Environment::Client => "Client",
-            Environment::Server => "Server",
+            Environment::Client => tr("starling.launcher.mods.environment.client", "Client"),
+            Environment::Server => tr("starling.launcher.mods.environment.server", "Server"),
         }
     }
 }
@@ -187,22 +188,30 @@ pub fn modrinth_details(project: &Value, members: &Value) -> Details {
     gallery.sort_by_key(|(order, i)| (!i.featured, *order));
     let mut links = Vec::new();
     for (key, label) in [
-        ("source_url", "Source"),
-        ("issues_url", "Issues"),
-        ("wiki_url", "Wiki"),
-        ("discord_url", "Discord"),
+        (
+            "source_url",
+            tr("starling.launcher.mods.link.source", "Source"),
+        ),
+        (
+            "issues_url",
+            tr("starling.launcher.mods.link.issues", "Issues"),
+        ),
+        // Wiki and Discord are the names of the places the links go to.
+        ("wiki_url", "Wiki".to_owned()),
+        ("discord_url", "Discord".to_owned()),
     ] {
         if let Some(url) = project[key].as_str().and_then(https) {
-            links.push(Link {
-                label: label.into(),
-                url,
-            });
+            links.push(Link { label, url });
         }
     }
     for d in project["donation_urls"].as_array().into_iter().flatten() {
         if let Some(url) = d["url"].as_str().and_then(https) {
             links.push(Link {
-                label: format!("Donate ({})", text(&d["platform"])),
+                label: trf(
+                    "starling.launcher.mods.link.donate",
+                    "Donate (%s)",
+                    &[&text(&d["platform"])],
+                ),
                 url,
             });
         }
