@@ -952,7 +952,7 @@ fn compile_from_store(
             }
             std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }
-        let row = serde_json::to_string(library).map_err(|e| e.to_string())?;
+        let row = serde_json::to_string(&library).map_err(|e| e.to_string())?;
         std::fs::write(cache.join(format!("{}.json", library.job)), row)
             .map_err(|e| e.to_string())?;
     }
