@@ -176,6 +176,9 @@ fn native_libraries(
             Ok(opened) => Some(opened),
             Err(error) => {
                 sunrise_client::android::warn(&format!("native mods left out: {error}"));
+                let notice = private.join("native").join("notice");
+                if let Some(parent) = notice.parent() { let _ = std::fs::create_dir_all(parent); }
+                let _ = std::fs::write(&notice, format!("Native mods left out: {error}"));
                 None
             }
         }
