@@ -620,7 +620,7 @@ fn fetch_library(
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != want {
         let _ = std::fs::remove_file(part);
-        return Err("The download came out damaged. Try again.".into());
+        return Err(format!("The download came out damaged (got {}..., want {}...).", &got[..8], &want[..8.min(want.len())]));
     }
     Ok(())
 }
@@ -927,6 +927,7 @@ fn compile_from_store(
                 ],
                 None => vec![store::download(repo, &tag, &library.file)],
             };
+            let _ = std::fs::remove_file(&part);
             let mut last = None;
             for url in &urls {
                 match fetch_library(agent, url, &part, library.size, &library.sha256, shared) {
