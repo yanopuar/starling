@@ -918,12 +918,23 @@ fn compile_from_store(
                 mods_label(std::slice::from_ref(&library.id))
             ));
             let part = cache.join(format!("{}.part", library.file));
-            let url = store::download(repo, &library.release_in(&build.build), &library.file);
-            if fetch_library(agent, &url, &part, library.size, &library.sha256, shared).is_err() {
-                let _ = std::fs::remove_file(&part);
-                let url = store::download(store_repo(), &library.release_in(&build.build), &library.file);
-                fetch_library(agent, &url, &part, library.size, &library.sha256, shared)?;
+            let tag = library.release_in(&build.build);
+            let urls: Vec<String> = match custom_server() {
+                Some(server) => vec![
+                    format!("{server}/dl/{repo}/{tag}/{}", library.file),
+                    store::download(repo, &tag, &library.file),
+                    format!("{server}/dl/{}/{tag}/{}", store_repo(), library.file),
+                ],
+                None => vec![store::download(repo, &tag, &library.file)],
+            };
+            let mut last = None;
+            for url in &urls {
+                match fetch_library(agent, url, &part, library.size, &library.sha256, shared) {
+                    Ok(()) => { last = None; break; }
+                    Err(e) => { last = Some(e); let _ = std::fs::remove_file(&part); }
+                }
             }
+            if let Some(e) = last { return Err(e); }
             std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }
         let row = serde_json::to_string(library).map_err(|e| e.to_string())?;
