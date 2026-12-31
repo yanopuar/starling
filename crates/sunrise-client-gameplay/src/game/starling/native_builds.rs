@@ -910,7 +910,7 @@ fn compile_from_store(
     }
     let cache = dir().join(STORE_LIBS);
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    for library in &libraries {
+    for library in libraries.clone() {
         let path = cache.join(&library.file);
         if file_sha256(&path).as_deref() != Some(library.sha256.as_str()) {
             say(format!(
@@ -935,7 +935,21 @@ fn compile_from_store(
                     Err(e) => { last = Some(e); let _ = std::fs::remove_file(&part); }
                 }
             }
-            if let Some(e) = last { return Err(e); }
+            if let Some(e) = last {
+                // Store index can be stale (size/sha mismatch): build this mod on own server.
+                let Some(w) = wanted.iter().find(|(_, w)| w.id == library.id).map(|(_, w)| w.clone()) else { return Err(e); };
+                let (built, failed) = build_in_store(agent, server, &build, &[w], &wanted, shared, asked)?;
+                if built.is_empty() { return Err(failed.join("\n")); }
+                let fresh = built.into_iter().next().unwrap();
+                if let Some(slot) = libraries.iter_mut().find(|l| l.id == fresh.id) { *slot = fresh.clone(); }
+                let part2 = cache.join(format!("{}.part", fresh.file));
+                let url = format!("{server}/dl/{}/{}/{}", store_repo(), fresh.release_in(&build.build), fresh.file);
+                fetch_library(agent, &url, &part2, fresh.size, &fresh.sha256, shared)?;
+                std::fs::rename(&part2, cache.join(&fresh.file)).map_err(|e| e.to_string())?;
+                let row = serde_json::to_string(&fresh).map_err(|e| e.to_string())?;
+                std::fs::write(cache.join(format!("{}.json", fresh.job)), row).map_err(|e| e.to_string())?;
+                continue;
+            }
             std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }
         let row = serde_json::to_string(library).map_err(|e| e.to_string())?;
