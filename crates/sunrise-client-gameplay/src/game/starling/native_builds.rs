@@ -783,7 +783,7 @@ fn compile_from_store(
     }
     let abi = releases::process_abi();
     say("Looking for your mods in the store...".into());
-    let repo = store_repo();
+    let repo = store::STORE_REPO;
     let Some(text) = github_text(
         agent,
         &store::download(repo, store::STORE_TAG, store::BUILDS),
@@ -794,10 +794,21 @@ fn compile_from_store(
         ));
     };
     // Only this game's build: a library of another one doesn't load here.
-    let builds: Vec<store::Build> = store::builds(&text)?
+    let mut builds: Vec<store::Build> = store::builds(&text)?
         .into_iter()
         .filter(|b| b.build == own)
         .collect();
+    if custom_server().is_some() && builds.is_empty() {
+        if let Ok(Some(own_text)) = github_text(
+            agent,
+            &store::download(store_repo(), store::STORE_TAG, store::BUILDS),
+        ) {
+            builds = store::builds(&own_text)?
+                .into_iter()
+                .filter(|b| b.build == own)
+                .collect();
+        }
+    }
     // The mods with mixins (rows in `[native]`): two or more are built together, into one library,
     // as Sunrise's desktop builds them. Built apart, each brought its own copy of a game function
     // they both change, and the game refused the second and closed (Better Inventory, Supercam and
@@ -831,9 +842,15 @@ fn compile_from_store(
             let plan = store::plan(
                 &builds,
                 |b| {
-                    let url = store::download(repo, &store::mods_tag(&b.build), store::INDEX);
-                    let text = github_text(agent, &url).ok().flatten()?;
-                    store::index(&text, &b.build).ok()
+                    for r in [repo, store_repo()] {
+                        let url = store::download(r, &store::mods_tag(&b.build), store::INDEX);
+                        if let Some(text) = github_text(agent, &url).ok().flatten() {
+                            if let Ok(index) = store::index(&text, &b.build) {
+                                return Some(index);
+                            }
+                        }
+                    }
+                    None
                 },
                 &list,
                 abi,
@@ -902,7 +919,11 @@ fn compile_from_store(
             ));
             let part = cache.join(format!("{}.part", library.file));
             let url = store::download(repo, &library.release_in(&build.build), &library.file);
-            fetch_library(agent, &url, &part, library.size, &library.sha256, shared)?;
+            if fetch_library(agent, &url, &part, library.size, &library.sha256, shared).is_err() {
+                let _ = std::fs::remove_file(&part);
+                let url = store::download(store_repo(), &library.release_in(&build.build), &library.file);
+                fetch_library(agent, &url, &part, library.size, &library.sha256, shared)?;
+            }
             std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }
         let row = serde_json::to_string(library).map_err(|e| e.to_string())?;
