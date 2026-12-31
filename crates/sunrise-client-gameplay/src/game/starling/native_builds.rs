@@ -150,6 +150,10 @@ fn dir() -> PathBuf {
 }
 
 /// The build server the player chose in place of Starling's, if any.
+fn store_repo() -> &'static str {
+    if custom_server().is_some() { "yanopuar/mod-builds" } else { store::STORE_REPO }
+}
+
 fn custom_server() -> Option<String> {
     let text = std::fs::read_to_string(dir().join(CUSTOM_SERVER)).ok()?;
     releases::build_server_address(&text)
@@ -779,7 +783,7 @@ fn compile_from_store(
     }
     let abi = releases::process_abi();
     say("Looking for your mods in the store...".into());
-    let repo = store::STORE_REPO;
+    let repo = store_repo();
     let Some(text) = github_text(
         agent,
         &store::download(repo, store::STORE_TAG, store::BUILDS),
@@ -1462,7 +1466,7 @@ fn build_set_in_store(
     };
     // Built before for these very mods on this build: nothing to ask.
     if let Ok(Some((store::Answer::Done { .. }, json))) =
-        answer_in(agent, store::STORE_REPO, &tag, &job)
+        answer_in(agent, store_repo(), &tag, &job)
     {
         return Ok(store::Library::from_answer(&json, &build.build)
             .filter(|l| plays(l))
@@ -1518,7 +1522,7 @@ fn wait_in_store(
     shared: &Mutex<Shared>,
     asked: &mut u32,
 ) -> Result<(Vec<store::Library>, Vec<String>), String> {
-    let repo = store::STORE_REPO;
+    let repo = store_repo();
     let tag = store::mods_tag(&build.build);
     let mut failed = Vec::new();
     {
