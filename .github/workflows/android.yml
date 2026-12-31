@@ -95,7 +95,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: android-${{ matrix.abi }}
-          save-if: ${{ github.ref == 'refs/heads/android' || github.ref == 'refs/heads/starling' }}
+          save-if: true
       - name: Unpack the release key
         if: env.RELEASE_BUILD == 'true'
         env:
