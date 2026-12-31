@@ -150,6 +150,10 @@ fn dir() -> PathBuf {
 }
 
 /// The build server the player chose in place of Starling's, if any.
+fn store_repo() -> &'static str {
+    if custom_server().is_some() { "yanopuar/mod-builds" } else { store::STORE_REPO }
+}
+
 fn custom_server() -> Option<String> {
     let text = std::fs::read_to_string(dir().join(CUSTOM_SERVER)).ok()?;
     releases::build_server_address(&text)
@@ -616,7 +620,7 @@ fn fetch_library(
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != want {
         let _ = std::fs::remove_file(part);
-        return Err("The download came out damaged. Try again.".into());
+        return Err(format!("The download came out damaged (got {}..., want {}...).", &got[..8], &want[..8.min(want.len())]));
     }
     Ok(())
 }
@@ -790,10 +794,21 @@ fn compile_from_store(
         ));
     };
     // Only this game's build: a library of another one doesn't load here.
-    let builds: Vec<store::Build> = store::builds(&text)?
+    let mut builds: Vec<store::Build> = store::builds(&text)?
         .into_iter()
         .filter(|b| b.build == own)
         .collect();
+    if custom_server().is_some() && builds.is_empty() {
+        if let Ok(Some(own_text)) = github_text(
+            agent,
+            &store::download(store_repo(), store::STORE_TAG, store::BUILDS),
+        ) {
+            builds = store::builds(&own_text)?
+                .into_iter()
+                .filter(|b| b.build == own)
+                .collect();
+        }
+    }
     // The mods with mixins (rows in `[native]`): two or more are built together, into one library,
     // as Sunrise's desktop builds them. Built apart, each brought its own copy of a game function
     // they both change, and the game refused the second and closed (Better Inventory, Supercam and
@@ -827,9 +842,15 @@ fn compile_from_store(
             let plan = store::plan(
                 &builds,
                 |b| {
-                    let url = store::download(repo, &store::mods_tag(&b.build), store::INDEX);
-                    let text = github_text(agent, &url).ok().flatten()?;
-                    store::index(&text, &b.build).ok()
+                    for r in [repo, store_repo()] {
+                        let url = store::download(r, &store::mods_tag(&b.build), store::INDEX);
+                        if let Some(text) = github_text(agent, &url).ok().flatten() {
+                            if let Ok(index) = store::index(&text, &b.build) {
+                                return Some(index);
+                            }
+                        }
+                    }
+                    None
                 },
                 &list,
                 abi,
@@ -889,7 +910,7 @@ fn compile_from_store(
     }
     let cache = dir().join(STORE_LIBS);
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    for library in &libraries {
+    for library in libraries.clone() {
         let path = cache.join(&library.file);
         if file_sha256(&path).as_deref() != Some(library.sha256.as_str()) {
             say(format!(
@@ -897,11 +918,41 @@ fn compile_from_store(
                 mods_label(std::slice::from_ref(&library.id))
             ));
             let part = cache.join(format!("{}.part", library.file));
-            let url = store::download(repo, &library.release_in(&build.build), &library.file);
-            fetch_library(agent, &url, &part, library.size, &library.sha256, shared)?;
+            let tag = library.release_in(&build.build);
+            let urls: Vec<String> = match custom_server() {
+                Some(server) => vec![
+                    format!("{server}/dl/{repo}/{tag}/{}", library.file),
+                    store::download(repo, &tag, &library.file),
+                    format!("{server}/dl/{}/{tag}/{}", store_repo(), library.file),
+                ],
+                None => vec![store::download(repo, &tag, &library.file)],
+            };
+            let _ = std::fs::remove_file(&part);
+            let mut last = None;
+            for url in &urls {
+                match fetch_library(agent, url, &part, library.size, &library.sha256, shared) {
+                    Ok(()) => { last = None; break; }
+                    Err(e) => { last = Some(e); let _ = std::fs::remove_file(&part); }
+                }
+            }
+            if let Some(e) = last {
+                // Store index can be stale (size/sha mismatch): build this mod on own server.
+                let Some(w) = wanted.iter().find(|(_, w)| w.id == library.id).map(|(_, w)| w.clone()) else { return Err(e); };
+                let (built, failed) = build_in_store(agent, server, &build, &[w], &wanted, shared, asked)?;
+                if built.is_empty() { return Err(failed.join("\n")); }
+                let fresh = built.into_iter().next().unwrap();
+                if let Some(slot) = libraries.iter_mut().find(|l| l.id == fresh.id) { *slot = fresh.clone(); }
+                let part2 = cache.join(format!("{}.part", fresh.file));
+                let url = format!("{server}/dl/{}/{}/{}", store_repo(), fresh.release_in(&build.build), fresh.file);
+                fetch_library(agent, &url, &part2, fresh.size, &fresh.sha256, shared)?;
+                std::fs::rename(&part2, cache.join(&fresh.file)).map_err(|e| e.to_string())?;
+                let row = serde_json::to_string(&fresh).map_err(|e| e.to_string())?;
+                std::fs::write(cache.join(format!("{}.json", fresh.job)), row).map_err(|e| e.to_string())?;
+                continue;
+            }
             std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
         }
-        let row = serde_json::to_string(library).map_err(|e| e.to_string())?;
+        let row = serde_json::to_string(&library).map_err(|e| e.to_string())?;
         std::fs::write(cache.join(format!("{}.json", library.job)), row)
             .map_err(|e| e.to_string())?;
     }
@@ -1462,7 +1513,7 @@ fn build_set_in_store(
     };
     // Built before for these very mods on this build: nothing to ask.
     if let Ok(Some((store::Answer::Done { .. }, json))) =
-        answer_in(agent, store::STORE_REPO, &tag, &job)
+        answer_in(agent, store_repo(), &tag, &job)
     {
         return Ok(store::Library::from_answer(&json, &build.build)
             .filter(|l| plays(l))
@@ -1518,7 +1569,7 @@ fn wait_in_store(
     shared: &Mutex<Shared>,
     asked: &mut u32,
 ) -> Result<(Vec<store::Library>, Vec<String>), String> {
-    let repo = store::STORE_REPO;
+    let repo = store_repo();
     let tag = store::mods_tag(&build.build);
     let mut failed = Vec::new();
     {
@@ -1861,7 +1912,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
     let mut asked = 0u32;
     // Compile v2: a library per mod from the store, when this APK plays one; else (or when the
     // store can't play these mods) the whole game with them, as before.
-    if own_service && loads_store_builds() {
+    if loads_store_builds() {
         match compile_from_store(&server, &agent, shared, &mut asked)? {
             FromStore::Built => return Ok(NATIVE_LIBS.to_owned()),
             // The whole-game Compile builds no game made of libraries: sent there, one mod the
