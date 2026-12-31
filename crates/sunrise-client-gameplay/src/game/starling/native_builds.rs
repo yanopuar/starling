@@ -1861,7 +1861,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
     let mut asked = 0u32;
     // Compile v2: a library per mod from the store, when this APK plays one; else (or when the
     // store can't play these mods) the whole game with them, as before.
-    if own_service && loads_store_builds() {
+    if loads_store_builds() {
         match compile_from_store(&server, &agent, shared, &mut asked)? {
             FromStore::Built => return Ok(NATIVE_LIBS.to_owned()),
             // The whole-game Compile builds no game made of libraries: sent there, one mod the
