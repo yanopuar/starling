@@ -2574,7 +2574,7 @@ impl crate::game::ClientGame<'_> {
             match s.building_since {
                 Some(since) => {
                     let seconds = since.elapsed().as_secs();
-                    format!("Compiling: {}:{:02}", seconds / 60, seconds % 60)
+                    format!("Compiling on your server: {}% ({}:{:02})", (seconds * 100 / 240).min(95), seconds / 60, seconds % 60)
                 }
                 None => s.status.clone(),
             }
