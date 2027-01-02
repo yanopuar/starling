@@ -27,13 +27,13 @@ pub const INDEX: &str = "index.json";
 pub const RECORD: &str = "native-mods.json";
 /// How often the service is asked while GitHub has no answer: its line (where a job waits), and
 /// whether the job's run ended without one.
-pub const ASK_SERVICE_EVERY: Duration = Duration::from_secs(10 * 60);
+pub const ASK_SERVICE_EVERY: Duration = Duration::from_secs(30);
 
 /// The wait before look `n` (from 0) at GitHub for an answer: 15 s, growing to a minute. A build
 /// takes four minutes or so (half of them in under 242 s, nine in ten under 15 min).
 pub fn wait(n: u32) -> Duration {
-    const STEPS: [u64; 4] = [15, 20, 30, 45];
-    Duration::from_secs(STEPS.get(n as usize).copied().unwrap_or(60))
+    let _ = n;
+    Duration::from_secs(2)
 }
 
 /// A download of asset `name` of release `tag` in `repo`.
