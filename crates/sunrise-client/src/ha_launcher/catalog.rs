@@ -13,7 +13,10 @@ use std::{
 };
 
 pub fn source_only_mod(project: &Project) -> bool {
-    project.source == browser::SourceId::Sunrise
+    matches!(
+        project.source,
+        browser::SourceId::Sunrise | browser::SourceId::Horizon
+    )
         && project.loaders.iter().any(|loader| loader == "hnmod")
 }
 
@@ -428,6 +431,7 @@ impl Config {
 pub enum Page {
     Play,
     Mods,
+    NewMods,
     Packs,
     Shaders,
     Installed,
@@ -435,9 +439,10 @@ pub enum Page {
     Skins,
 }
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Play,
         Self::Mods,
+        Self::NewMods,
         Self::Packs,
         Self::Shaders,
         Self::Installed,
@@ -448,6 +453,7 @@ impl Page {
         match self {
             Self::Play => "Play",
             Self::Mods => "Mods",
+            Self::NewMods => "New Mods",
             Self::Packs => "Resource Pack",
             Self::Shaders => "Shaders",
             Self::Installed => "Installed",
@@ -456,7 +462,7 @@ impl Page {
         }
     }
     pub fn is_catalog(self) -> bool {
-        matches!(self, Self::Packs | Self::Mods | Self::Shaders)
+        matches!(self, Self::Packs | Self::Mods | Self::NewMods | Self::Shaders)
     }
 }
 enum Reply {
@@ -1734,6 +1740,7 @@ impl Catalog {
             // Starling: the Mods page lists the registry alone. Modrinth's are Java mods, which
             // this game cannot run.
             Page::Mods => browser::SourceId::Sunrise,
+            Page::NewMods => browser::SourceId::Horizon,
             _ => browser::SourceId::Sunrise,
         };
         let key = (self.page, source, self.query.trim().to_owned(), self.offset);
@@ -1753,6 +1760,11 @@ impl Catalog {
         {
             "No Sunrise shader packs match this search. Try another query or import a .sshader."
                 .into()
+        } else if self.page == Page::NewMods {
+            format!(
+                "{} new mods from playhorizon.dev - select Install to download",
+                items.len()
+            )
         } else if self.page == Page::Mods {
             format!(
                 "{} mods available - select Install to download",
@@ -1774,7 +1786,7 @@ impl Catalog {
         self.search_worker = Some(rx);
         std::thread::spawn(move || {
             let kind = match page {
-                Page::Mods => Kind::Mod,
+                Page::Mods | Page::NewMods => Kind::Mod,
                 Page::Shaders => Kind::Shader,
                 _ => Kind::ResourcePack,
             };
@@ -1782,7 +1794,9 @@ impl Catalog {
             query.offset = offset;
             query.limit = 100;
             query.everything = true;
-            let result = if page == Page::Shaders && source == browser::SourceId::Modrinth {
+            let result = if page == Page::NewMods {
+                browser::horizon::NewMods.search(&query)
+            } else if page == Page::Shaders && source == browser::SourceId::Modrinth {
                 query.everything = true;
                 browser::modrinth::search_shader_packs(&query)
             } else if page == Page::Packs
