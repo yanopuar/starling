@@ -206,6 +206,9 @@ pub fn install(
     if project.source == SourceId::Sunrise {
         return super::sunrise::install(project, home, progress);
     }
+    if project.source == SourceId::Horizon {
+        return super::horizon::install(project, home, progress);
+    }
     if project.kind == Kind::Mod {
         return super::java::install(source, project, everything, home, progress);
     }

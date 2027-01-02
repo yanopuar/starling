@@ -799,7 +799,7 @@ enum SettingControl<'a> {
 fn page_icon(page: Page) -> Icon {
     match page {
         Page::Play => Icon::Play,
-        Page::Mods => Icon::Mods,
+        Page::Mods | Page::NewMods => Icon::Mods,
         Page::Packs => Icon::Packs,
         Page::Shaders => Icon::Shaders,
         Page::Installed => Icon::Installed,
@@ -1552,6 +1552,8 @@ impl Launcher {
                 my3_text(),
                 if page == Page::Mods {
                     "Mods"
+                } else if page == Page::NewMods {
+                    "New Mods"
                 } else if page == Page::Shaders {
                     "Shader Packs"
                 } else {
@@ -1620,7 +1622,9 @@ impl Launcher {
             );
 
             let kind = match page {
-                Page::Mods => crate::ha_launcher::client::content_files::Kind::Mods,
+                Page::Mods | Page::NewMods => {
+                    crate::ha_launcher::client::content_files::Kind::Mods
+                }
                 Page::Shaders => crate::ha_launcher::client::content_files::Kind::Shaders,
                 _ => crate::ha_launcher::client::content_files::Kind::Packs,
             };
