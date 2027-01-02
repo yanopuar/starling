@@ -16,6 +16,8 @@ pub mod download;
 pub mod images;
 #[path = "browser/installed.rs"]
 pub mod installed;
+#[path = "browser/horizon.rs"]
+pub mod horizon;
 #[path = "browser/java.rs"]
 pub mod java;
 #[path = "browser/modrinth.rs"]
@@ -86,6 +88,8 @@ pub enum SourceId {
     /// installed was refused as not the browser's.
     #[serde(alias = "horizon")]
     Sunrise,
+    /// Starling: the newest Horizon mods from playhorizon.dev ([`horizon`]).
+    Horizon,
 }
 
 impl SourceId {
@@ -94,6 +98,7 @@ impl SourceId {
             SourceId::Modrinth => "Modrinth",
             SourceId::CurseForge => "CurseForge",
             SourceId::Sunrise => "Sunrise",
+            SourceId::Horizon => "New mods",
         }
     }
 }
@@ -285,7 +290,11 @@ pub const SHADERS_ON_SUNRISE: &str =
 /// soon: its API needs a paid key, so no search or install goes to it; `curseforge` is kept for
 /// then.
 pub fn sources() -> Vec<Box<dyn Source>> {
-    vec![Box::new(modrinth::Modrinth), Box::new(sunrise::Registry)]
+    vec![
+        Box::new(modrinth::Modrinth),
+        Box::new(sunrise::Registry),
+        Box::new(horizon::NewMods),
+    ]
 }
 
 /// The source of that id, when this launcher can use it.
